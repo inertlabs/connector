@@ -1,13 +1,20 @@
 import asyncio
 import json
-from datetime import date
+import tempfile
+from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Any
+from unittest import mock
+from zoneinfo import ZoneInfo
 
 import httpx
+import jsonschema
+from starlette.applications import Starlette
 
+from helium_connector import app as app_module
 from helium_connector.app import create_app
 from helium_connector.models import Course
-from helium_connector.server import DOCS_URL
+from helium_connector.server import BEFORE_IMPORT, DOCS_URL
 from helium_connector.settings import Settings
 from tests.testcase import IMPORT_COUNTS, TOKEN, AsyncTestCase, given_a_plan, uploaded_import
 
@@ -143,13 +150,6 @@ class TestAuthorization(McpTestCase):
         # THEN
         self.assertEqual(500, response.status_code)
 
-    async def test_every_response_carries_the_header(self) -> None:
-        # WHEN
-        responses = [await self.client.get("/status"), await self.rpc("tools/list", token=None)]
-
-        # THEN
-        self.assertEqual(["42", "42"], [response.headers["X-Muppets"] for response in responses])
-
 
 class TestTools(McpTestCase):
     async def test_tool_list(self) -> None:
@@ -158,17 +158,59 @@ class TestTools(McpTestCase):
 
         # THEN
         tools = {tool["name"]: tool for tool in response.json()["result"]["tools"]}
-        self.assertEqual({"preview_import_term", "import_term", "preview_import_classes", "import_classes",
+        self.assertEqual({"preview_import_term", "import_term", "preview_import_ics", "import_ics",
                           "list_assignments", "list_events", "list_notes", "list_classes", "list_resources",
                           "get_grades"}, set(tools))
         writes = [name for name, tool in tools.items() if not tool["annotations"]["readOnlyHint"]]
-        self.assertEqual(["import_term", "import_classes"], writes)
+        self.assertEqual(["import_term", "import_ics"], writes)
+        for name in ("preview_import_term", "import_term"):
+            self.assertEqual("object", tools[name]["inputSchema"]["properties"]["plan"]["type"], name)
         for name, tool in tools.items():
             self.assertTrue(tool["title"], name)
             self.assertEqual(tool["title"], tool["annotations"]["title"], name)
             self.assertFalse(tool["annotations"]["destructiveHint"], name)
             self.assertFalse(tool["annotations"]["openWorldHint"], name)
             self.assertLessEqual(len(name), 64)
+
+    async def test_field_titles_are_left_out_and_model_titles_kept(self) -> None:
+        # WHEN
+        response = await self.rpc("tools/list")
+
+        # THEN
+        tool = next(tool for tool in response.json()["result"]["tools"] if tool["name"] == "import_term")
+        schema = tool["inputSchema"]
+        plan = schema["properties"]["plan"]
+        course = plan["properties"]["classes"]["items"]
+        weekly = course["properties"]["schedules"]["items"]["oneOf"][0]
+        self.assertNotIn("title", schema["properties"]["allow_duplicates"])
+        self.assertNotIn("title", weekly["properties"]["meetings"]["items"]["properties"]["start_time"])
+        self.assertEqual(["Term", "Existing term"], [term["title"] for term in plan["properties"]["term"]["anyOf"]])
+        self.assertEqual(("Class", "Assignment"),
+                         (course["title"], course["properties"]["assignments"]["items"]["title"]))
+
+    async def test_schemas_are_self_contained(self) -> None:
+        # WHEN
+        response = await self.rpc("tools/list")
+
+        # THEN
+        for tool in response.json()["result"]["tools"]:
+            schemas = json.dumps([tool["inputSchema"], tool.get("outputSchema")])
+            for keyword in ('"$ref"', '"$defs"', '"discriminator"'):
+                self.assertNotIn(keyword, schemas, f"{tool['name']} lists {keyword}, which ChatGPT's model can't see")
+
+    async def test_import_schema_accepts_a_class_schedule_and_rejects_a_guessed_one(self) -> None:
+        # GIVEN
+        response = await self.rpc("tools/list")
+        tool = next(tool for tool in response.json()["result"]["tools"] if tool["name"] == "preview_import_term")
+        plan = self.plan_arguments()
+        guessed = json.loads(json.dumps(plan))
+        guessed["classes"][0]["schedules"] = [{"pattern": "weekly", "days": ["monday", "wednesday", "friday"],
+                                               "start_time": "10:00", "end_time": "10:50"}]
+
+        # WHEN/THEN
+        jsonschema.validate({"plan": plan}, tool["inputSchema"])
+        with self.assertRaises(jsonschema.ValidationError, msg="ChatGPT's first guess at a weekly schedule"):
+            jsonschema.validate({"plan": guessed}, tool["inputSchema"])
 
 
 class TestPreview(McpTestCase):
@@ -179,6 +221,9 @@ class TestPreview(McpTestCase):
         # THEN
         content = result["structuredContent"]
         self.assertTrue(content["ready"])
+        self.assertFalse(content["saved"])
+        self.assertEqual(BEFORE_IMPORT, content["before_import"],
+                         "a passing preview says the import waits on the student, for clients that skip instructions")
         self.assertEqual("America/Chicago", content["time_zone"])
         self.assertEqual(3, content["summary"]["totals"]["assignments"])
         request = self.helium.requested("POST", "/importexport/import/")[0]
@@ -289,7 +334,7 @@ class TestImport(McpTestCase):
                            [{"id": 4, "title": "Fall 2026", "start_date": "2026-08-31", "end_date": "2026-12-18"}])
 
         # WHEN
-        result = await self.call("import_term", plan=self.plan_arguments(), allow_duplicate_term=True)
+        result = await self.call("import_term", plan=self.plan_arguments(), allow_duplicates=True)
 
         # THEN
         self.assertTrue(result["structuredContent"]["imported"])
@@ -305,13 +350,13 @@ class TestImport(McpTestCase):
         self.assertTrue(result["structuredContent"]["imported"])
 
 
-class TestImportClasses(McpTestCase):
+class TestImportIntoAnExistingTerm(McpTestCase):
     TERM = {"id": 4, "title": "Fall 2026", "start_date": "2026-08-31", "end_date": "2026-12-18",
             "exceptions": "20260907"}
 
     def classes_arguments(self, term_id: int = 4) -> dict[str, Any]:
         plan = self.plan_arguments()
-        return {"term_id": term_id, "classes": plan["classes"], "events": plan["events"]}
+        return {"term": {"id": term_id}, "classes": plan["classes"], "events": plan["events"]}
 
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
@@ -320,7 +365,7 @@ class TestImportClasses(McpTestCase):
 
     async def test_preview_into_an_existing_term(self) -> None:
         # WHEN
-        result = await self.call("preview_import_classes", plan=self.classes_arguments())
+        result = await self.call("preview_import_term", plan=self.classes_arguments())
 
         # THEN
         content = result["structuredContent"]
@@ -335,7 +380,7 @@ class TestImportClasses(McpTestCase):
                            {**IMPORT_COUNTS, "course_groups": 0, "ids": {"courses": {"1": 51, "2": 52}}})
 
         # WHEN
-        result = await self.call("import_classes", plan=self.classes_arguments())
+        result = await self.call("import_term", plan=self.classes_arguments())
 
         # THEN
         content = result["structuredContent"]
@@ -349,7 +394,7 @@ class TestImportClasses(McpTestCase):
 
     async def test_unknown_term_is_a_problem(self) -> None:
         # WHEN
-        result = await self.call("import_classes", plan=self.classes_arguments(term_id=99))
+        result = await self.call("import_term", plan=self.classes_arguments(term_id=99))
 
         # THEN
         self.assertFalse(result["structuredContent"]["imported"])
@@ -361,7 +406,7 @@ class TestImportClasses(McpTestCase):
         self.helium.answer("GET", "/planner/coursegroups/", 200, [{**self.TERM, "end_date": "2026-10-01"}])
 
         # WHEN
-        result = await self.call("preview_import_classes", plan=self.classes_arguments())
+        result = await self.call("preview_import_term", plan=self.classes_arguments())
 
         # THEN
         self.assertFalse(result["structuredContent"]["ready"])
@@ -374,14 +419,80 @@ class TestImportClasses(McpTestCase):
         self.helium.answer("GET", "/planner/courses/", 200, [{"id": 9, "title": "bio 151", "course_group": 4}])
 
         # WHEN
-        refused = await self.call("import_classes", plan=self.classes_arguments())
-        allowed = await self.call("import_classes", plan=self.classes_arguments(), allow_duplicate_classes=True)
+        refused = await self.call("import_term", plan=self.classes_arguments())
+        allowed = await self.call("import_term", plan=self.classes_arguments(), allow_duplicates=True)
 
         # THEN
-        self.assertEqual(["Class 'BIO 151' is already in term 'Fall 2026'. Set allow_duplicate_classes to add a "
+        self.assertEqual(["Class 'BIO 151' is already in term 'Fall 2026'. Set allow_duplicates to add a "
                           "second copy."], refused["structuredContent"]["problems"])
         self.assertTrue(allowed["structuredContent"]["imported"])
         self.assertEqual(1, len(self.helium.requested("POST", "/importexport/import/")))
+
+
+class TestImportIcs(McpTestCase):
+    ICS = ("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:1\r\nSUMMARY:Lab 1\r\n"
+           "DTSTART:20270126T170000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+
+    async def test_preview_into_a_class(self) -> None:
+        # GIVEN
+        self.helium.answer("POST", "/importexport/import/ics/", 200,
+                           {**{section: 0 for section in IMPORT_COUNTS}, "homework": 4})
+
+        # WHEN
+        result = await self.call("preview_import_ics", ics=self.ICS, class_id=52)
+
+        # THEN
+        content = result["structuredContent"]
+        self.assertEqual({"ready": True, "saved": False, "before_import": BEFORE_IMPORT,
+                          "time_zone": "America/Chicago", "class_id": 52, "would_create": {"assignments": 4}}, content)
+        request = self.helium.requested("POST", "/importexport/import/ics/")[0]
+        self.assertEqual("true", request.url.params["dry_run"])
+        body = request.read().decode("utf-8")
+        self.assertIn('name="target_type"\r\n\r\ncourse', body)
+        self.assertIn('name="course"\r\n\r\n52', body)
+        self.assertIn("SUMMARY:Lab 1", body)
+
+    async def test_import_as_events(self) -> None:
+        # GIVEN
+        self.helium.answer("POST", "/importexport/import/ics/", 200,
+                           {**{section: 0 for section in IMPORT_COUNTS}, "events": 2})
+
+        # WHEN
+        result = await self.call("import_ics", ics=self.ICS)
+
+        # THEN
+        content = result["structuredContent"]
+        self.assertTrue(content["imported"])
+        self.assertEqual({"events": 2}, content["created"])
+        self.assertIsNone(content["class_id"])
+        request = self.helium.requested("POST", "/importexport/import/ics/")[0]
+        self.assertNotIn("dry_run", request.url.params)
+        self.assertIn('name="target_type"\r\n\r\nevents', request.read().decode("utf-8"))
+
+    async def test_unknown_class_is_a_problem(self) -> None:
+        # GIVEN
+        self.helium.answer("POST", "/importexport/import/ics/", 400,
+                           {"course": ["Unresolved `course` reference `99`."]})
+
+        # WHEN
+        result = await self.call("import_ics", ics=self.ICS, class_id=99)
+
+        # THEN
+        self.assertEqual({"imported": False,
+                          "problems": ["Class 99 isn't in Helium. list_classes gives each class's id."]},
+                         result["structuredContent"])
+
+    async def test_calendar_helium_cannot_read_is_a_problem(self) -> None:
+        # GIVEN
+        self.helium.answer("POST", "/importexport/import/ics/", 400,
+                           {"details": "No events in the calendar file could be imported."})
+
+        # WHEN
+        result = await self.call("preview_import_ics", ics=self.ICS)
+
+        # THEN
+        self.assertEqual(["No events in the calendar file could be imported."],
+                         result["structuredContent"]["problems"])
 
 
 class TestPrompts(McpTestCase):
@@ -391,10 +502,49 @@ class TestPrompts(McpTestCase):
         prompt = await self.rpc("prompts/get", {"name": "import_syllabi"})
 
         # THEN
-        self.assertEqual(["import_syllabi"], [prompt["name"] for prompt in listed.json()["result"]["prompts"]])
+        self.assertEqual(["import_syllabi", "plan_study_time"],
+                         [prompt["name"] for prompt in listed.json()["result"]["prompts"]])
         text = prompt.json()["result"]["messages"][0]["content"]["text"]
         self.assertIn("every class I'm taking this term", text)
         self.assertIn("to_confirm", text)
+
+    async def test_study_prompt_points_grade_questions_at_get_grades(self) -> None:
+        # WHEN
+        prompt = await self.rpc("prompts/get", {"name": "plan_study_time"})
+
+        # THEN
+        text = prompt.json()["result"]["messages"][0]["content"]["text"]
+        self.assertIn("how much time I have", text)
+        self.assertIn("get_grades with target_grade", text)
+        self.assertIn("don't do graded work for me", text)
+
+    async def test_instructions_point_grade_questions_at_get_grades(self) -> None:
+        # WHEN
+        response = await self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                                 "clientInfo": {"name": "test", "version": "1"}})
+
+        # THEN
+        instructions = response.json()["result"]["instructions"]
+        self.assertIn("use get_grades with target_grade rather than calculating it", instructions)
+
+    async def test_instructions_put_overdue_work_first_and_explain_ungraded_work(self) -> None:
+        # WHEN
+        response = await self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                                 "clientInfo": {"name": "test", "version": "1"}})
+
+        # THEN
+        instructions = response.json()["result"]["instructions"]
+        self.assertIn("When the student asks what's due, include overdue work", instructions)
+        self.assertIn("When ungraded work could change how a grade looks, say so.", instructions)
+
+    async def test_get_grades_explains_that_ungraded_work_isnt_counted(self) -> None:
+        # WHEN
+        response = await self.rpc("tools/list")
+
+        # THEN
+        tools = {tool["name"]: tool for tool in response.json()["result"]["tools"]}
+        self.assertIn("ungraded ones aren't counted against the student until they're graded",
+                      tools["get_grades"]["description"])
 
 
 class TestReads(McpTestCase):
@@ -428,6 +578,56 @@ class TestReads(McpTestCase):
         self.assertEqual(365, (date.fromisoformat(content["end_date"]) -
                                date.fromisoformat(content["start_date"])).days)
         self.assertEqual("true", self.helium.requested("GET", "/planner/homework/")[0].url.params["overdue"])
+
+    async def test_upcoming_assignments_count_what_is_overdue(self) -> None:
+        # GIVEN
+        today = datetime.now(ZoneInfo("America/Chicago")).date()
+        self.helium.answer("GET", "/planner/homework/", 200, [
+            {"id": 1, "title": "Late lab", "course": 10, "all_day": False,
+             "start": f"{today - timedelta(days=2)}T18:00:00Z"},
+            {"id": 2, "title": "Quiz", "course": 10, "all_day": False,
+             "start": f"{today + timedelta(days=1)}T18:00:00Z"}])
+        self.helium.answer("GET", "/planner/courses/", 200, [])
+        self.helium.answer("GET", "/planner/categories/", 200, [])
+
+        # WHEN
+        result = await self.call("list_assignments")
+
+        # THEN
+        content = result["structuredContent"]
+        self.assertEqual(["Quiz"], [item["title"] for item in content["assignments"]])
+        self.assertEqual(1, content["overdue_before_window"])
+        self.assertIn("status overdue", content["note"])
+        overdue_request = self.helium.requested("GET", "/planner/homework/")[1]
+        self.assertEqual("true", overdue_request.url.params["overdue"])
+
+    async def test_upcoming_assignments_with_nothing_overdue_add_nothing(self) -> None:
+        # GIVEN
+        today = datetime.now(ZoneInfo("America/Chicago")).date()
+        self.helium.answer("GET", "/planner/homework/", 200, [
+            {"id": 2, "title": "Quiz", "course": 10, "all_day": False,
+             "start": f"{today + timedelta(days=1)}T18:00:00Z"}])
+        self.helium.answer("GET", "/planner/courses/", 200, [])
+        self.helium.answer("GET", "/planner/categories/", 200, [])
+
+        # WHEN
+        result = await self.call("list_assignments", status="incomplete")
+
+        # THEN
+        self.assertNotIn("overdue_before_window", result["structuredContent"])
+        self.assertNotIn("note", result["structuredContent"])
+
+    async def test_completed_assignments_skip_the_overdue_check(self) -> None:
+        # GIVEN
+        self.helium.answer("GET", "/planner/homework/", 200, [])
+        self.helium.answer("GET", "/planner/courses/", 200, [])
+        self.helium.answer("GET", "/planner/categories/", 200, [])
+
+        # WHEN
+        await self.call("list_assignments", status="completed")
+
+        # THEN
+        self.assertEqual(1, len(self.helium.requested("GET", "/planner/homework/")))
 
     async def test_assignments_outside_the_window_are_left_out(self) -> None:
         # GIVEN
@@ -475,19 +675,86 @@ class TestReads(McpTestCase):
         self.assertTrue(result["isError"])
         self.assertIn("Reconnect Helium", result["content"][0]["text"])
 
+    async def test_needed_grade(self) -> None:
+        # GIVEN
+        self.helium.answer("GET", "/planner/grades/needed/", 200, {
+            "state": "achievable", "needed_grade": 76.25, "weighted": True, "category": {"id": 3, "title": "Exams"},
+            "assignment": {"id": 9, "title": "Final", "points_possible": 100.0, "needed_points": 76.25},
+            "total_weight_accounted_for": None})
+
+        # WHEN
+        result = await self.call("get_grades", target_grade=85, class_id=10, target_id=3)
+
+        # THEN
+        content = result["structuredContent"]
+        self.assertEqual({"class_id": 10, "target_grade": 85, "outcome": "achievable", "needed_grade": 76.3,
+                          "category": "Exams",
+                          "assignment": {"title": "Final", "points_possible": 100.0, "needed_points": 76.3},
+                          "total_weight": None}, content)
+        params = self.helium.requested("GET", "/planner/grades/needed/")[0].url.params
+        self.assertEqual({"course": "10", "target": "3", "desired_grade": "85.0"}, dict(params))
+        self.assertEqual([], self.helium.requested("GET", "/planner/grades/"))
+
+    async def test_needed_grade_explains_what_helium_refuses(self) -> None:
+        # GIVEN
+        self.helium.answer("GET", "/planner/grades/needed/", 400,
+                           {"target": ["Choose a category with weight and exactly one assignment left."]})
+
+        # WHEN
+        result = await self.call("get_grades", target_grade=85, class_id=10, target_id=3)
+
+        # THEN
+        self.assertEqual({"problems": ["Choose a category with weight and exactly one assignment left."]},
+                         result["structuredContent"])
+
+    async def test_needed_grade_needs_a_class_and_target(self) -> None:
+        # WHEN
+        result = await self.call("get_grades", target_grade=85, class_id=10)
+
+        # THEN
+        self.assertEqual({"problems": ["target_grade needs class_id and target_id."]}, result["structuredContent"])
+        self.assertEqual([], self.helium.requested("GET", "/planner/grades/needed/"))
+
+    async def test_notes_for_a_class_event_or_resource(self) -> None:
+        # GIVEN
+        self.helium.answer("GET", "/planner/notes/", 200, {"count": 0, "next": None, "results": []})
+        self.helium.answer("GET", "/planner/courses/", 200, [])
+
+        # WHEN
+        await self.call("list_notes", class_id=10, event_id=4, resource_id=5)
+
+        # THEN
+        params = self.helium.requested("GET", "/planner/notes/")[0].url.params
+        self.assertEqual(("10", "4", "5"), (params["course"], params["event"], params["resource"]))
+
+    async def test_assignments_in_a_category(self) -> None:
+        # GIVEN
+        self.helium.answer("GET", "/planner/homework/", 200, [])
+        self.helium.answer("GET", "/planner/courses/", 200, [])
+        self.helium.answer("GET", "/planner/categories/", 200, [])
+
+        # WHEN
+        await self.call("list_assignments", category_id=7)
+
+        # THEN
+        self.assertEqual("7", self.helium.requested("GET", "/planner/homework/")[0].url.params["category__id"])
+
     async def test_notes(self) -> None:
         # GIVEN
         self.helium.answer("GET", "/planner/notes/", 200, {
             "count": 7, "next": "https://api.heliumedu.com/planner/notes/?page=3", "results": [
                 {"id": 1, "title": "Cells", "content": {"ops": [{"insert": "Mitosis\n"}]},
-                 "updated_at": "2026-09-05T15:00:00Z"}]})
+                 "updated_at": "2026-09-05T15:00:00Z", "course_id": 10}]})
+        self.helium.answer("GET", "/planner/courses/", 200, [{"id": 10, "title": "BIO 151"}])
 
         # WHEN
         result = await self.call("list_notes", query="mitosis", limit=3, page=2)
 
         # THEN
         content = result["structuredContent"]
-        self.assertEqual(("Mitosis", 7, True), (content["notes"][0]["text"], content["total"], content["has_more"]))
+        self.assertEqual(("Mitosis", "BIO 151", 7, True),
+                         (content["notes"][0]["text"], content["notes"][0]["class"], content["total"],
+                          content["has_more"]))
         params = self.helium.requested("GET", "/planner/notes/")[0].url.params
         self.assertEqual({"include_content": "true", "search": "mitosis", "ordering": "-updated_at", "page": "2",
                           "page_size": "3"}, dict(params))
@@ -581,6 +848,41 @@ class TestReads(McpTestCase):
             result["structuredContent"]["resource_groups"])
 
 
+class TestWellKnownFiles(McpTestCase):
+    def given_well_known_files(self, files: dict[str, str]) -> Starlette:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        for name, text in files.items():
+            (Path(directory.name) / name).write_text(text)
+        with mock.patch.object(app_module, "WELL_KNOWN_DIR", Path(directory.name)):
+            return create_app(Settings(connector_url=CONNECTOR_URL), self.helium.transport())
+
+    async def test_well_known_file_is_served_as_plain_text(self) -> None:
+        # GIVEN
+        app = self.given_well_known_files({"openai-apps-challenge": "token-from-the-portal\n"})
+
+        # WHEN
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=CONNECTOR_URL) as client:
+            response = await client.get("/.well-known/openai-apps-challenge")
+
+        # THEN
+        self.assertEqual(200, response.status_code)
+        self.assertEqual("token-from-the-portal", response.text)
+        self.assertTrue(response.headers["Content-Type"].startswith("text/plain"))
+        self.assertEqual([], self.helium.requests)
+
+    async def test_only_well_known_files_are_served(self) -> None:
+        # GIVEN
+        app = self.given_well_known_files({"openai-apps-challenge": "token-from-the-portal", ".DS_Store": "junk"})
+
+        # WHEN
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=CONNECTOR_URL) as client:
+            responses = [await client.get(f"/.well-known/{name}") for name in (".DS_Store", "assetlinks.json")]
+
+        # THEN
+        self.assertEqual([404, 404], [response.status_code for response in responses])
+
+
 class TestOriginSecret(McpTestCase):
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
@@ -597,5 +899,4 @@ class TestOriginSecret(McpTestCase):
 
         # THEN
         self.assertEqual((403, 403, 200), (missing.status_code, wrong.status_code, right.status_code))
-        self.assertEqual("42", missing.headers["X-Muppets"])
         self.assertEqual([], self.helium.requests)

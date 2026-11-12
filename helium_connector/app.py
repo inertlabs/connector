@@ -1,5 +1,8 @@
 import hmac
 import logging
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Final
 
 import httpx
 from mcp.server.auth.routes import create_protected_resource_routes
@@ -17,10 +20,15 @@ from helium_connector.settings import MCP_PATH, SCOPES, Settings
 
 logger = logging.getLogger(__name__)
 
+#: Files served at ``/.well-known/<name>``, such as a domain verification token: ``.json`` files as JSON, others as
+#: plain text.
+WELL_KNOWN_DIR: Final = Path(__file__).resolve().parent / "well_known"
+
 
 def create_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = None) -> Starlette:
     """
-    Build the connector's ASGI app: the MCP endpoint, its OAuth protected resource metadata, and a status check.
+    Build the connector's ASGI app: the MCP endpoint, its OAuth protected resource metadata, a status check, and the
+    files in ``well_known/``.
     It's stateless and answers in JSON, so any instance can serve any request. A browser opening the connector's URL is
     sent to its documentation.
 
@@ -28,16 +36,6 @@ def create_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = 
     :param transport: How requests reach Helium (the network unless given).
     :return: The app.
     """
-    if settings.sentry_dsn:
-        import sentry_sdk
-        from sentry_sdk.integrations.httpx import HttpxIntegration
-        from sentry_sdk.integrations.httpx2 import Httpx2Integration
-
-        # Frame locals and request URLs carry students' planner content and search text
-        sentry_sdk.init(dsn=settings.sentry_dsn, environment=settings.environment, release=__version__,
-                        send_default_pii=False, include_local_variables=False,
-                        disabled_integrations=[HttpxIntegration(), Httpx2Integration()])
-
     server = create_server(settings, transport)
     security = TransportSecuritySettings(enable_dns_rebinding_protection=bool(settings.allowed_hosts),
                                          allowed_hosts=settings.allowed_hosts)
@@ -58,6 +56,9 @@ def create_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = 
         ]
     app.router.routes.append(Route("/", _docs, methods=["GET"]))
     app.router.routes.append(Route("/status", _status, methods=["GET"]))
+    well_known = sorted(path for path in WELL_KNOWN_DIR.glob("*") if path.is_file() and not path.name.startswith("."))
+    app.router.routes.extend(Route(f"/.well-known/{path.name}", _answers(path), methods=["GET"])
+                             for path in well_known)
     app.add_middleware(ScopeChallengeMiddleware)
     if settings.origin_secret:
         app.add_middleware(OriginSecretMiddleware, secret=settings.origin_secret)
@@ -118,14 +119,15 @@ class MuppetsMiddleware:
 
         async def send_with_header(message: Message) -> None:
             if message["type"] == "http.response.start":
-                MutableHeaders(scope=message).append("X-Muppets", "42")
+                MutableHeaders(scope=message).append("X-Muppets", "no strings attached")
             await send(message)
 
         await self.app(scope, receive, send_with_header)
 
 
 async def _no_event_stream(request: Request) -> Response:
-    if _from_a_browser(request):
+    accept = request.headers.get("accept", "")
+    if "text/html" in accept and "text/event-stream" not in accept:
         return await _docs(request)
     return Response(status_code=405, headers={"Allow": "POST"})
 
@@ -134,9 +136,14 @@ async def _docs(request: Request) -> Response:
     return RedirectResponse(DOCS_URL, status_code=302)
 
 
-def _from_a_browser(request: Request) -> bool:
-    accept = request.headers.get("accept", "")
-    return "text/html" in accept and "text/event-stream" not in accept
+def _answers(path: Path) -> Callable[[Request], Awaitable[Response]]:
+    text = path.read_text().strip()
+    media_type = "application/json" if path.suffix == ".json" else "text/plain"
+
+    async def answer(request: Request) -> Response:
+        return Response(text, media_type=media_type)
+
+    return answer
 
 
 async def _status(request: Request) -> JSONResponse:
