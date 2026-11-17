@@ -6,7 +6,7 @@ from typing import Any
 
 import httpx
 
-from helium_connector.models import Category, Course, CourseGroup, Event, Homework, Meeting, Repeat, TermPlan, \
+from helium_connector.models import Category, Course, CourseGroup, Event, Homework, Meeting, TermPlan, \
     WeeklySchedule
 
 TOKEN = "good-token"
@@ -59,7 +59,7 @@ def uploaded_import(request: httpx.Request) -> dict[str, Any]:
 def given_a_plan(**changes: Any) -> TermPlan:
     plan = TermPlan(
         course_group=CourseGroup(title="Fall 2026", start_date=date(2026, 8, 31), end_date=date(2026, 12, 18),
-                                 no_class_dates=[date(2026, 9, 7), date(2026, 11, 26)]),
+                                 no_class_dates=[date(2026, 9, 7), date(2026, 11, 26)], grade_scale="4.0 with +/-"),
         courses=[
             Course(title="BIO 151", credits=Decimal("4.00"), room="Bagley 131", teacher_name="Dr. Smith",
                    teacher_email="smith@example.edu",
@@ -76,7 +76,7 @@ def given_a_plan(**changes: Any) -> TermPlan:
                    homework=[Homework(title="Essay 1", due_date=date(2026, 10, 2))]),
         ],
         events=[Event(title="Office Hours", start_date=date(2026, 9, 1), start_time=time(15), end_time=time(16),
-                      repeat=Repeat(days=["tuesday"], until=date(2026, 9, 8)))],
+                      recurrence_rule="FREQ=WEEKLY;BYDAY=TU;UNTIL=20260908")],
     )
     return plan.model_copy(update=changes)
 
