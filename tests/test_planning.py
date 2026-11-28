@@ -6,8 +6,6 @@ from zoneinfo import ZoneInfo
 from helium_connector.models import Category, Course, CourseGroup, CycleSlot, DayCycleSchedule, Event, Homework, \
     Meeting, WeeklySchedule, WeekRotationSchedule
 from helium_connector.planning import (
-    MAX_ASSIGNMENTS,
-    MAX_EVENTS,
     build_import,
     describe_rule,
     existing_term,
@@ -18,6 +16,7 @@ from helium_connector.planning import (
     validate,
     warnings,
 )
+from helium_connector.settings import MAX_ASSIGNMENTS, MAX_EVENTS
 from helium_connector.platform_enums import RECURRENCE_HORIZON_YEARS
 from tests.testcase import given_a_plan
 
@@ -440,7 +439,7 @@ class TestDescribeSchedules(unittest.TestCase):
                              slots=[CycleSlot(cycle_days=[1, 4], start_time=time(9), end_time=time(10))])])])
 
         # WHEN
-        meets = summarize(plan)["classes"][0]["meets"]
+        meets = summarize(plan, None)["classes"][0]["meets"]
 
         # THEN
         self.assertEqual(["Week B (Week A includes 2026-09-02): Tue 13:00-14:00",
@@ -661,7 +660,7 @@ class TestWarningsAndSummary(unittest.TestCase):
         gaps = to_confirm(plan)
 
         # THEN
-        self.assertEqual(["Class 'CHEM 142': no meeting times, so it won't show on the calendar.",
+        self.assertEqual(["Class 'CHEM 142': no meeting times, so no class meetings show on the calendar.",
                           "Class 'CHEM 142': no grading categories, so its assignments go in Uncategorized.",
                           "Class 'CHEM 142': no assignments.",
                           "Class 'MATH 124': no room, and it isn't marked online.",
@@ -689,9 +688,9 @@ class TestWarningsAndSummary(unittest.TestCase):
     def test_existing_term_carries_its_grade_scale(self) -> None:
         # WHEN
         preset = existing_term({"id": 4, "title": "Fall 2026", "start_date": "2026-08-31", "end_date": "2026-12-18",
-                                "grade_scale_template": 2})
+                                "exceptions": "", "grade_scale_template": 2})
         custom = existing_term({"id": 5, "title": "Abroad", "start_date": "2026-08-31", "end_date": "2026-12-18",
-                                "grade_scale_template": None})
+                                "exceptions": "", "grade_scale_template": None})
 
         # THEN
         self.assertEqual("4.0 with +/-", preset.grade_scale)
@@ -735,7 +734,7 @@ class TestWarningsAndSummary(unittest.TestCase):
         plan = given_a_plan()
 
         # WHEN
-        summary = summarize(plan)
+        summary = summarize(plan, None)
 
         # THEN
         self.assertEqual({"classes": 2, "categories": 2, "assignments": 3, "events": 2}, summary["totals"])
@@ -762,7 +761,7 @@ class TestWarningsAndSummary(unittest.TestCase):
             Homework(title="Final", due_date=date(2026, 12, 14))])])
 
         # WHEN
-        summary = summarize(plan)
+        summary = summarize(plan, None)
 
         # THEN
         mat = summary["classes"][0]
@@ -778,7 +777,7 @@ class TestWarningsAndSummary(unittest.TestCase):
                                           recurrence_rule="FREQ=WEEKLY;BYDAY=FR")])
 
         # WHEN
-        summary = summarize(plan)
+        summary = summarize(plan, None)
 
         # THEN
         self.assertEqual([{"title": "Club", "time": "18:00", "first": "2026-12-04", "last": "2026-12-18",
@@ -803,7 +802,7 @@ class TestWarningsAndSummary(unittest.TestCase):
                             events=[Event(title="Add/drop deadline", start_date=date(2026, 9, 11))])
 
         # WHEN
-        summary = summarize(plan)
+        summary = summarize(plan, None)
 
         # THEN
         self.assertEqual("points-based", summary["classes"][0]["grading"])
@@ -816,22 +815,24 @@ class TestExplainPlatformErrors(unittest.TestCase):
         # GIVEN
         payload = build_import(given_a_plan(), ZoneInfo("America/Chicago"))
         errors = {"homework": ["homework id 2, current_grade: Ensure this value is valid."],
-                  "courses": "Unresolved `course_group` reference `7` in courses.",
-                  "details": "Invalid JSON in file."}
+                  "row_errors": [{"section": "homework", "id": 2, "field": "current_grade",
+                                  "message": "Ensure this value is valid."}]}
 
         # WHEN
         messages = explain_platform_errors(errors, payload.labels)
 
         # THEN
-        self.assertEqual(["Assignment 'Final Exam' (BIO 151): current grade: Ensure this value is valid.",
-                          "courses: Unresolved `course_group` reference `7` in courses.",
-                          "details: Invalid JSON in file."], messages)
+        self.assertEqual(["Assignment 'Final Exam' (BIO 151): current grade: Ensure this value is valid."], messages)
 
     def test_names_plan_fields_in_helium_errors(self) -> None:
         # GIVEN
         payload = build_import(given_a_plan(), ZoneInfo("America/Chicago"))
         errors = {"courses": ["courses id 1, grade_scale_template: Doesn't fit the group's grade scale.",
-                              "courses id 2, exceptions: 20270104 is outside the class date range."]}
+                              "courses id 2, exceptions: 20270104 is outside the class date range."],
+                  "row_errors": [{"section": "courses", "id": 1, "field": "grade_scale_template",
+                                  "message": "Doesn't fit the group's grade scale."},
+                                 {"section": "courses", "id": 2, "field": "exceptions",
+                                  "message": "20270104 is outside the class date range."}]}
 
         # WHEN
         messages = explain_platform_errors(errors, payload.labels)
@@ -839,6 +840,43 @@ class TestExplainPlatformErrors(unittest.TestCase):
         # THEN
         self.assertEqual(["Class 'BIO 151': grade scale: Doesn't fit the group's grade scale.",
                           "Class 'ENG 101': no class dates: 20270104 is outside the class date range."], messages)
+
+    def test_row_error_about_no_one_field_names_only_the_item(self) -> None:
+        # GIVEN
+        payload = build_import(given_a_plan(), ZoneInfo("America/Chicago"))
+        errors = {"courses": ["Field `exceptions` must be a list."],
+                  "row_errors": [{"section": "courses", "id": 1, "field": None,
+                                  "message": "Field `exceptions` must be a list."}]}
+
+        # WHEN
+        messages = explain_platform_errors(errors, payload.labels)
+
+        # THEN
+        self.assertEqual(["Class 'BIO 151': Field `exceptions` must be a list."], messages)
+
+    def test_row_error_for_an_unlabeled_row_names_its_section_and_id(self) -> None:
+        # GIVEN
+        errors = {"row_errors": [{"section": "course_schedules", "id": 9, "field": "sun_start_time",
+                                  "message": "Enter a valid time."}]}
+
+        # WHEN
+        messages = explain_platform_errors(errors, {})
+
+        # THEN
+        self.assertEqual(["course schedules 9: sun start time: Enter a valid time."], messages)
+
+    def test_errors_without_row_errors_name_their_section(self) -> None:
+        # GIVEN
+        errors = {"courses": {"message": "Unresolved `course_group` reference `7` in courses.",
+                              "code": "unresolved_reference"},
+                  "details": {"message": "Invalid JSON in file.", "code": "import_json_invalid"}}
+
+        # WHEN
+        messages = explain_platform_errors(errors, {})
+
+        # THEN
+        self.assertEqual(["courses: Unresolved `course_group` reference `7` in courses.",
+                          "details: Invalid JSON in file."], messages)
 
     def test_unexplained(self) -> None:
         # WHEN

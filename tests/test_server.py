@@ -14,13 +14,12 @@ from starlette.applications import Starlette
 from helium_connector import app as app_module
 from helium_connector.app import create_app
 from helium_connector.models import Course, Homework
-from helium_connector.server import BEFORE_IMPORT, DOCS_URL
-from helium_connector.settings import Settings
+from helium_connector.server import BEFORE_IMPORT
+from helium_connector.settings import DOCS_URL, Settings
 from tests.testcase import IMPORT_COUNTS, TOKEN, AsyncTestCase, given_a_plan, uploaded_import
 
 CONNECTOR_URL = "https://mcp.example.test"
 PROTOCOL_VERSION = "2025-11-25"
-#: The revision whose `subscriptions/listen` replaced the GET stream.
 SUBSCRIPTIONS_PROTOCOL_VERSION = "2026-07-28"
 
 
@@ -253,14 +252,16 @@ class TestPreview(McpTestCase):
         # THEN
         self.assertFalse(result["structuredContent"]["ready"])
         self.assertEqual(1, len(result["structuredContent"]["problems"]))
-        self.assertIn("Class 'ART': no meeting times, so it won't show on the calendar.",
+        self.assertIn("Class 'ART': no meeting times, so no class meetings show on the calendar.",
                       result["structuredContent"]["to_confirm"])
         self.assertEqual([], self.helium.requested("POST", "/importexport/import/"))
 
     async def test_helium_rejection_names_the_item(self) -> None:
         # GIVEN
         self.helium.answer("POST", "/importexport/import/", 400,
-                           {"homework": ["homework id 1, title: Ensure this field has no more than 255 characters."]})
+                           {"homework": ["homework id 1, title: Ensure this field has no more than 255 characters."],
+                            "row_errors": [{"section": "homework", "id": 1, "field": "title",
+                                            "message": "Ensure this field has no more than 255 characters."}]})
 
         # WHEN
         result = await self.call("preview_import_term", plan=self.plan_arguments())
@@ -268,11 +269,16 @@ class TestPreview(McpTestCase):
         # THEN
         self.assertEqual(["Assignment 'Problem Set 1' (BIO 151): title: Ensure this field has no more than 255 "
                           "characters."], result["structuredContent"]["problems"])
+        request = self.helium.requested("POST", "/importexport/import/")[0]
+        self.assertEqual("1", request.headers["X-Helium-Structured-Errors"],
+                         "the import asks Helium for its row errors as data")
 
     async def test_helium_rejecting_a_recurrence_rule_names_the_assignment(self) -> None:
         # GIVEN
         self.helium.answer("POST", "/importexport/import/", 400,
-                           {"homework": ["homework id 1, recurrence_rule: FREQ=HOURLY is not supported."]})
+                           {"homework": ["homework id 1, recurrence_rule: FREQ=HOURLY is not supported."],
+                            "row_errors": [{"section": "homework", "id": 1, "field": "recurrence_rule",
+                                            "message": "FREQ=HOURLY is not supported."}]})
         plan = self.plan_arguments(courses=[Course(title="CHEM 101", assignments=[
             Homework(title="Lab check-in", due_date=date(2026, 9, 2), due_time=time(9),
                      recurrence_rule="FREQ=HOURLY;COUNT=2")])])
@@ -521,7 +527,8 @@ class TestImportIcs(McpTestCase):
     async def test_unknown_class_is_a_problem(self) -> None:
         # GIVEN
         self.helium.answer("POST", "/importexport/import/ics/", 400,
-                           {"course": ["Unresolved `course` reference `99`."]})
+                           {"course": {"message": "Unresolved `course` reference `99`.",
+                                       "code": "unresolved_reference"}})
 
         # WHEN
         result = await self.call("import_ics", ics=self.ICS, class_id=99)
@@ -534,7 +541,8 @@ class TestImportIcs(McpTestCase):
     async def test_calendar_helium_cannot_read_is_a_problem(self) -> None:
         # GIVEN
         self.helium.answer("POST", "/importexport/import/ics/", 400,
-                           {"details": "No events in the calendar file could be imported."})
+                           {"details": {"message": "No events in the calendar file could be imported.",
+                                        "code": "import_ics_no_events"}})
 
         # WHEN
         result = await self.call("preview_import_ics", ics=self.ICS)
@@ -546,7 +554,9 @@ class TestImportIcs(McpTestCase):
     async def test_repeat_over_helium_limit_is_a_problem(self) -> None:
         # GIVEN
         self.helium.answer("POST", "/importexport/import/ics/", 400,
-                           {"homework": "\"Daily log\": A repeating assignment can create at most 366 assignments."})
+                           {"homework": {"message": "\"Daily log\": A repeating assignment can create at most 366 "
+                                                    "assignments.",
+                                         "code": "import_ics_recurrence_rule_invalid"}})
 
         # WHEN
         result = await self.call("import_ics", ics=self.ICS, class_id=52)
@@ -560,7 +570,10 @@ class TestImportIcs(McpTestCase):
     async def test_each_of_several_unreadable_calendar_details_is_a_problem(self) -> None:
         # GIVEN
         self.helium.answer("POST", "/importexport/import/ics/", 400,
-                           {"details": ["Invalid iCalendar in file: a.ics.", "Invalid iCalendar in file: b.ics."]})
+                           {"details": [{"message": "Invalid iCalendar in file: a.ics.",
+                                         "code": "import_ics_invalid"},
+                                        {"message": "Invalid iCalendar in file: b.ics.",
+                                         "code": "import_ics_invalid"}]})
 
         # WHEN
         result = await self.call("preview_import_ics", ics=self.ICS)
@@ -675,7 +688,7 @@ class TestReads(McpTestCase):
         self.assertEqual(6, (date.fromisoformat(content["end_date"]) - date.fromisoformat(content["start_date"])).days)
         params = self.helium.requested("GET", "/planner/homework/")[0].url.params
         self.assertEqual("false", params["completed"])
-        self.assertEqual(9, (date.fromisoformat(params["to"]) - date.fromisoformat(params["from"])).days)
+        self.assertEqual(7, (date.fromisoformat(params["to"]) - date.fromisoformat(params["from"])).days)
 
     async def test_overdue_defaults_to_the_past_year(self) -> None:
         # GIVEN
@@ -777,6 +790,41 @@ class TestReads(McpTestCase):
         self.assertTrue(result["isError"])
         self.assertIn("the most is 366", result["content"][0]["text"])
 
+    async def test_helium_error_says_helium_ran_into_a_problem(self) -> None:
+        # GIVEN
+        self.helium.answer("GET", "/planner/grades/", 500, {"detail": "Server error. Please try again later.",
+                                                            "code": "server_error"})
+
+        # WHEN
+        result = await self.call("get_grades")
+
+        # THEN
+        self.assertTrue(result["isError"])
+        self.assertIn("Helium ran into a problem. Try again in a minute.", result["content"][0]["text"])
+
+    async def test_rate_limit_relays_helium_text(self) -> None:
+        # GIVEN
+        self.helium.answer("GET", "/planner/grades/", 429, {"detail": "Too many attempts. Try again in a minute.",
+                                                            "code": "throttled"})
+
+        # WHEN
+        result = await self.call("get_grades")
+
+        # THEN
+        self.assertTrue(result["isError"])
+        self.assertIn("Too many attempts. Try again in a minute.", result["content"][0]["text"])
+
+    async def test_refusal_relays_helium_text(self) -> None:
+        # GIVEN
+        self.helium.answer("GET", "/planner/grades/", 404, {"detail": "Not found.", "code": "not_found"})
+
+        # WHEN
+        result = await self.call("get_grades")
+
+        # THEN
+        self.assertTrue(result["isError"])
+        self.assertIn("Helium couldn't do that: Not found.", result["content"][0]["text"])
+
     async def test_missing_read_access_says_how_to_fix_it(self) -> None:
         # GIVEN
         self.helium.answer("GET", "/planner/grades/", 403, {"detail": "insufficient scope"})
@@ -792,8 +840,7 @@ class TestReads(McpTestCase):
         # GIVEN
         self.helium.answer("GET", "/planner/grades/needed/", 200, {
             "state": "achievable", "needed_grade": 76.25, "weighted": True, "category": {"id": 3, "title": "Exams"},
-            "assignment": {"id": 9, "title": "Final", "points_possible": 100.0, "needed_points": 76.25},
-            "total_weight_accounted_for": None})
+            "assignment": {"id": 9, "title": "Final", "points_possible": 100.0, "needed_points": 76.25}})
 
         # WHEN
         result = await self.call("get_grades", target_grade=85, class_id=10, target_id=3)
@@ -803,7 +850,7 @@ class TestReads(McpTestCase):
         self.assertEqual({"class_id": 10, "target_grade": 85, "outcome": "achievable", "needed_grade": 76.3,
                           "category": "Exams",
                           "assignment": {"title": "Final", "points_possible": 100.0, "needed_points": 76.3},
-                          "total_weight": None, "grade_band": None}, content)
+                          "grade_band": None}, content)
         params = self.helium.requested("GET", "/planner/grades/needed/")[0].url.params
         self.assertEqual({"course": "10", "target": "3", "desired_grade": "85.0"}, dict(params))
         self.assertEqual([], self.helium.requested("GET", "/planner/grades/"))
@@ -811,7 +858,8 @@ class TestReads(McpTestCase):
     async def test_needed_grade_explains_what_helium_refuses(self) -> None:
         # GIVEN
         self.helium.answer("GET", "/planner/grades/needed/", 400,
-                           {"target": ["Choose a category with weight and exactly one assignment left."]})
+                           {"target": {"message": "Choose a category with weight and exactly one assignment left.",
+                                       "code": "needed_grade_category_not_last"}})
 
         # WHEN
         result = await self.call("get_grades", target_grade=85, class_id=10, target_id=3)
@@ -825,7 +873,7 @@ class TestReads(McpTestCase):
         self.helium.answer("GET", "/planner/grades/needed/", 200, {
             "state": "achievable", "needed_grade": 90.0, "weighted": False, "category": None,
             "assignment": {"id": 9, "title": "Project", "points_possible": 100.0, "needed_points": 90.0},
-            "total_weight_accounted_for": None, "grade_band": {"min_grade": 90.0, "grade_point": 3.7, "label": "A-"}})
+            "grade_band": {"min_grade": 90.0, "grade_point": 3.7, "label": "A-"}})
 
         # WHEN
         result = await self.call("get_grades", target_gpa=3.35, class_id=10, target_id=9)
@@ -835,18 +883,25 @@ class TestReads(McpTestCase):
         self.assertEqual({"class_id": 10, "target_gpa": 3.35, "outcome": "achievable", "needed_grade": 90.0,
                           "category": None,
                           "assignment": {"title": "Project", "points_possible": 100.0, "needed_points": 90.0},
-                          "total_weight": None, "grade_band": {"label": "A-", "min_grade": 90.0, "grade_point": 3.7}},
+                          "grade_band": {"label": "A-", "min_grade": 90.0, "grade_point": 3.7}},
                          content)
         params = self.helium.requested("GET", "/planner/grades/needed/")[0].url.params
         self.assertEqual({"course": "10", "target": "9", "desired_gpa": "3.35"}, dict(params))
 
-    async def test_needed_grade_takes_a_grade_or_a_gpa_not_both(self) -> None:
+    async def test_needed_grade_relays_helium_refusing_both_targets(self) -> None:
+        # GIVEN
+        self.helium.answer("GET", "/planner/grades/needed/", 400,
+                           [{"message": "Only one of 'desired_grade' or 'desired_gpa' may be given.",
+                             "code": "needed_grade_target_multiple"}])
+
         # WHEN
         result = await self.call("get_grades", target_grade=85, target_gpa=3.5, class_id=10, target_id=3)
 
         # THEN
-        self.assertEqual({"problems": ["Give target_grade or target_gpa, not both."]}, result["structuredContent"])
-        self.assertEqual([], self.helium.requested("GET", "/planner/grades/needed/"))
+        self.assertEqual({"problems": ["Only one of 'desired_grade' or 'desired_gpa' may be given."]},
+                         result["structuredContent"])
+        params = self.helium.requested("GET", "/planner/grades/needed/")[0].url.params
+        self.assertEqual(("85.0", "3.5"), (params["desired_grade"], params["desired_gpa"]))
 
     async def test_needed_grade_for_a_gpa_needs_a_class_and_target(self) -> None:
         # WHEN
