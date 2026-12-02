@@ -49,9 +49,9 @@ def create_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = 
         ]
     app.router.routes.append(Route("/", _docs, methods=["GET"]))
     app.router.routes.append(Route("/status", _status, methods=["GET"]))
-    well_known = sorted(path for path in WELL_KNOWN_DIR.glob("*") if path.is_file() and not path.name.startswith("."))
-    app.router.routes.extend(Route(f"/.well-known/{path.name}", _answers(path), methods=["GET"])
-                             for path in well_known)
+    well_known = sorted(path.relative_to(WELL_KNOWN_DIR) for path in WELL_KNOWN_DIR.rglob("*") if path.is_file())
+    app.router.routes.extend(Route(f"/.well-known/{path.as_posix()}", _answers(WELL_KNOWN_DIR / path), methods=["GET"])
+                             for path in well_known if not any(part.startswith(".") for part in path.parts))
     app.add_middleware(ScopeChallengeMiddleware)
     if settings.origin_secret:
         app.add_middleware(OriginSecretMiddleware, secret=settings.origin_secret)
