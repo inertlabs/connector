@@ -44,7 +44,7 @@ packages = ["pyheliumedu", "helium_connector"]
 
 [tool.setuptools.package-data]
 pyheliumedu = ["py.typed"]
-helium_connector = ["py.typed", "well_known/*"]
+helium_connector = ["py.typed", "well_known/**/*"]
 
 [tool.setuptools.dynamic]
 version = { attr = "helium_connector.__version__" }
