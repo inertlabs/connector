@@ -56,7 +56,7 @@ INSTRUCTIONS: Final = (
     "by class and import each part, as its own calendar, into its class (or as events, for entries with no class). "
     "A calendar has only titles, dates, and times; grading, meeting times, and credits still come from the syllabus "
     "or the student. A Helium export file (a backup, or a schedule shared by another student) imports in the Helium "
-    "app under Settings, Import/Export.\n\n"
+    "app under Settings, Import/Export, and a Helium share link opens in the app, where the student adds it.\n\n"
     "A term holds every class the student takes in it. Imports only add to Helium, and nothing they add can be "
     "changed or deleted through these tools, so gather everything before importing: the syllabus for each class, any "
     "calendar files, and the student's answers. Then ask whether they have more syllabi, calendars, or details for "
@@ -91,7 +91,7 @@ SYLLABUS_PROMPT: Final = """Set up my term in Helium from my syllabi.
 1. Ask me to attach the syllabus for every class I'm taking this term, and any .ics calendar files I have (like a \
 professor's assignment schedule). Keep asking until I say that's everything. If the term is already in Helium \
 (list_classes shows it), import new classes into it by its id. If I have a Helium export file, tell me to import it \
-in the Helium app under Settings, Import/Export.
+in the Helium app under Settings, Import/Export, and if I have a Helium share link, tell me to open it.
 2. Read every syllabus, then ask me about anything they don't make clear. Use only my files and my answers; don't \
 fill gaps from what's typical. Ask especially about:
    - the term's first and last days, and days with no class (holidays, breaks)
