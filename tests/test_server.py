@@ -1,7 +1,7 @@
 import asyncio
 import json
 import tempfile
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import jsonschema
+from dateutil.parser import isoparse
 from starlette.applications import Starlette
 
 from helium_connector import app as app_module
@@ -655,26 +656,50 @@ _FOUR_POINT_SCALE = [{"min_grade": 0.0, "grade_point": 0.0, "label": "F"},
 
 
 class TestReads(McpTestCase):
-    async def assert_overdue_leaves_out_todays_occurrence(self, time_zone: str) -> None:
+    async def assert_overdue_lists_the_occurrences_helium_names(self, time_zone: str) -> None:
         # GIVEN
         today = datetime.now(ZoneInfo(time_zone)).date()
-        first = datetime.combine(today - timedelta(days=2), time(9), ZoneInfo(time_zone))
+        first = datetime.combine(today - timedelta(days=3), time(9), ZoneInfo(time_zone))
+        named = [first + timedelta(days=1), first + timedelta(days=2)]
         self.helium.answer("GET", "/auth/user/", 200,
                            {"id": 7, "email": "student@example.com", "settings": {"time_zone": time_zone}})
         self.helium.answer("GET", "/planner/homework/", 200, [
             {"id": 1, "title": "Reading", "course": 10, "all_day": False, "completed": False,
              "start": first.isoformat(), "end": (first + timedelta(hours=1)).isoformat(),
-             "recurrence_rule": "FREQ=DAILY"}])
+             "recurrence_rule": "FREQ=DAILY",
+             "overdue_occurrences": [start.astimezone(timezone.utc).isoformat() for start in named]}])
         self.helium.answer("GET", "/planner/courses/", 200, [])
         self.helium.answer("GET", "/planner/categories/", 200, [])
 
         # WHEN
         result = await self.call("list_assignments", status="overdue", start_date=str(today - timedelta(days=7)),
-                                 end_date=str(today + timedelta(days=1)))
+                                 end_date=str(today))
 
         # THEN
-        due_days = [item["due"][:10] for item in result["structuredContent"]["assignments"]]
-        self.assertEqual([str(today - timedelta(days=2)), str(today - timedelta(days=1))], due_days)
+        self.assertEqual(named, [isoparse(item["due"]) for item in result["structuredContent"]["assignments"]])
+
+    async def assert_overdue_lists_an_all_day_occurrence_on_its_own_day(self, time_zone: str, day: date) -> None:
+        # GIVEN
+        first = datetime.combine(day, time(), ZoneInfo(time_zone))
+        self.helium.answer("GET", "/auth/user/", 200,
+                           {"id": 7, "email": "student@example.com", "settings": {"time_zone": time_zone}})
+        self.helium.answer("GET", "/planner/homework/", 200, [
+            {"id": 1, "title": "Journal", "course": 10, "all_day": True, "completed": False,
+             "start": first.astimezone(timezone.utc).isoformat(),
+             "end": datetime.combine(day + timedelta(days=1), time(), ZoneInfo(time_zone)).astimezone(
+                 timezone.utc).isoformat(),
+             "recurrence_rule": "FREQ=DAILY",
+             "overdue_occurrences": [first.astimezone(timezone.utc).isoformat()]}])
+        self.helium.answer("GET", "/planner/courses/", 200, [])
+        self.helium.answer("GET", "/planner/categories/", 200, [])
+
+        # WHEN
+        result = await self.call("list_assignments", status="overdue", start_date=str(day - timedelta(days=1)),
+                                 end_date=str(datetime.now(ZoneInfo(time_zone)).date()))
+
+        # THEN
+        self.assertEqual([str(day)], [item["due"] for item in result["structuredContent"]["assignments"]],
+                         "an all-day occurrence is listed on its own day in the student's time zone, not UTC's")
 
     async def test_grades_include_the_cumulative_gpa_across_past_terms(self) -> None:
         # GIVEN
@@ -726,7 +751,7 @@ class TestReads(McpTestCase):
                                date.fromisoformat(content["start_date"])).days)
         self.assertEqual("true", self.helium.requested("GET", "/planner/homework/")[0].url.params["overdue"])
 
-    async def test_overdue_window_ends_yesterday(self) -> None:
+    async def test_overdue_window_ends_today(self) -> None:
         # GIVEN
         self.helium.answer("GET", "/planner/homework/", 200, [])
         self.helium.answer("GET", "/planner/courses/", 200, [])
@@ -736,23 +761,43 @@ class TestReads(McpTestCase):
         result = await self.call("list_assignments", status="overdue")
 
         # THEN
-        yesterday = datetime.now(ZoneInfo("America/Chicago")).date() - timedelta(days=1)
-        self.assertEqual(yesterday.isoformat(), result["structuredContent"]["end_date"])
+        today = datetime.now(ZoneInfo("America/Chicago")).date()
+        self.assertEqual(today.isoformat(), result["structuredContent"]["end_date"])
 
-    async def test_overdue_leaves_out_todays_occurrence_of_a_repeating_assignment_in_amsterdam(self) -> None:
-        await self.assert_overdue_leaves_out_todays_occurrence("Europe/Amsterdam")
+    async def test_overdue_lists_the_occurrences_helium_names_in_amsterdam(self) -> None:
+        await self.assert_overdue_lists_the_occurrences_helium_names("Europe/Amsterdam")
 
-    async def test_overdue_leaves_out_todays_occurrence_of_a_repeating_assignment_in_chicago(self) -> None:
-        await self.assert_overdue_leaves_out_todays_occurrence("America/Chicago")
+    async def test_overdue_lists_the_occurrences_helium_names_in_chicago(self) -> None:
+        await self.assert_overdue_lists_the_occurrences_helium_names("America/Chicago")
 
-    async def test_overdue_before_a_future_window_counts_only_days_before_today(self) -> None:
+    async def test_overdue_lists_an_all_day_occurrence_on_its_own_day_east_of_utc(self) -> None:
+        today = datetime.now(ZoneInfo("Europe/Amsterdam")).date()
+        await self.assert_overdue_lists_an_all_day_occurrence_on_its_own_day("Europe/Amsterdam",
+                                                                             today - timedelta(days=3))
+
+    async def test_overdue_lists_an_all_day_occurrence_on_its_own_day_west_of_utc(self) -> None:
+        today = datetime.now(ZoneInfo("America/Chicago")).date()
+        await self.assert_overdue_lists_an_all_day_occurrence_on_its_own_day("America/Chicago",
+                                                                             today - timedelta(days=3))
+
+    async def test_overdue_lists_an_all_day_occurrence_on_its_own_day_when_the_clocks_change(self) -> None:
+        time_zone = ZoneInfo("Europe/Amsterdam")
+        today = datetime.now(time_zone).date()
+        clocks_change = next(day for day in (today - timedelta(days=days) for days in range(1, 366))
+                             if datetime.combine(day, time(), time_zone).utcoffset()
+                             != datetime.combine(day + timedelta(days=1), time(), time_zone).utcoffset())
+        await self.assert_overdue_lists_an_all_day_occurrence_on_its_own_day("Europe/Amsterdam", clocks_change)
+
+    async def test_overdue_before_a_future_window_counts_the_occurrences_helium_names(self) -> None:
         # GIVEN
         today = datetime.now(ZoneInfo("America/Chicago")).date()
         first = datetime.combine(today - timedelta(days=2), time(9), ZoneInfo("America/Chicago"))
         self.helium.answer("GET", "/planner/homework/", 200, [
             {"id": 1, "title": "Reading", "course": 10, "all_day": False, "completed": False,
              "start": first.isoformat(), "end": (first + timedelta(hours=1)).isoformat(),
-             "recurrence_rule": "FREQ=DAILY"}])
+             "recurrence_rule": "FREQ=DAILY",
+             "overdue_occurrences": [(first + timedelta(days=days)).astimezone(timezone.utc).isoformat()
+                                     for days in range(3)]}])
         self.helium.answer("GET", "/planner/courses/", 200, [])
         self.helium.answer("GET", "/planner/categories/", 200, [])
 
@@ -761,7 +806,7 @@ class TestReads(McpTestCase):
                                  end_date=str(today + timedelta(days=4)))
 
         # THEN
-        self.assertEqual(2, result["structuredContent"]["overdue_before_window"])
+        self.assertEqual(3, result["structuredContent"]["overdue_before_window"])
 
     async def test_upcoming_assignments_count_what_is_overdue(self) -> None:
         # GIVEN

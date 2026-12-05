@@ -60,7 +60,7 @@ def serialize_assignments(homework: list[dict[str, Any]],
                           time_zone: ZoneInfo) -> list[dict[str, Any]]:
     """
     Trim assignments to what a student asks about, with times in their time_zone. A repeating assignment is listed
-    once per occurrence.
+    once per occurrence, or, when Helium names its ``overdue_occurrences``, once per overdue one.
 
     :param homework: ``GET /planner/homework/``.
     :param courses: ``GET /planner/courses/``, to name each assignment's class.
@@ -75,7 +75,9 @@ def serialize_assignments(homework: list[dict[str, Any]],
     assignments = []
     for item in homework:
         begins = isoparse(item["start"]).astimezone(time_zone)
-        for due in _occurrence_starts(item, begins):
+        starts = ([isoparse(start).astimezone(time_zone) for start in item["overdue_occurrences"]]
+                  if item.get("overdue_occurrences") is not None else _occurrence_starts(item, begins))
+        for due in starts:
             assignments.append({
                 "id": item["id"],
                 "title": item["title"],
