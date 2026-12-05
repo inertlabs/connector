@@ -336,6 +336,7 @@ def create_server(settings: Settings, transport: httpx.AsyncBaseTransport | None
             course = next((course for course in courses if course["id"] == class_id), None)
             start, end = _read_window(time_zone, start_date, end_date, backward=status == "overdue",
                                       searching=bool(query), course=course, course_groups=groups)
+            yesterday = _today(time_zone) - timedelta(days=1)
             homework = await client.list_homework(start, end + timedelta(days=1),
                                                   course_ids=[class_id] if class_id is not None else None,
                                                   completed={"incomplete": False, "completed": True}.get(status),
@@ -352,8 +353,10 @@ def create_server(settings: Settings, transport: httpx.AsyncBaseTransport | None
                     category_ids=[category_id] if category_id is not None else None)
                 overdue = len(due_between(serialize_assignments(overdue_homework, courses, categories, groups,
                                                                 time_zone),
-                                          overdue_start, start - timedelta(days=1)))
-        assignments = due_between(serialize_assignments(homework, courses, categories, groups, time_zone), start, end)
+                                          overdue_start, yesterday))
+        due_by = min(end, yesterday) if status == "overdue" else end
+        assignments = due_between(serialize_assignments(homework, courses, categories, groups, time_zone), start,
+                                  due_by)
         result: dict[str, Any] = {"start_date": start.isoformat(), "end_date": end.isoformat(),
                                   **_paged("assignments", assignments, limit, page)}
         if overdue:
@@ -681,7 +684,7 @@ def _current_terms(course_groups: list[dict[str, Any]], today: date) -> tuple[da
 
 def _window(start: date | None, end: date | None, time_zone: ZoneInfo, backward: bool) -> tuple[date, date]:
     if backward and start is None and end is None:
-        end = _today(time_zone)
+        end = _today(time_zone) - timedelta(days=1)
         start = end - timedelta(days=MAX_WINDOW_DAYS - 1)
     start = start or _today(time_zone)
     end = end or start + timedelta(days=DEFAULT_WINDOW_DAYS - 1)
