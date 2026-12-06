@@ -138,7 +138,8 @@ class Course(_Input):
         default=None,
         description="The class's own grade scale, only when its syllabus grades differently from the term's (whole "
                     "letters in a term graded with +/-, say). preview_import_term reports one Helium doesn't accept "
-                    "for the term. Unset uses the term's.")
+                    "for a new term; in a term already in Helium, one that doesn't fit uses the term's. Unset uses "
+                    "the term's.")
     room: str | None = Field(default=None, description="Where the class meets in person.")
     is_online: bool = Field(default=False, description="The class meets online, with no room.")
     teacher_name: str | None = None
