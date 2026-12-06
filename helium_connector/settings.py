@@ -2,7 +2,12 @@ import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Any, Final, cast
+
+import sentry_sdk
+from sentry_sdk.integrations.aws_lambda import AwsLambdaIntegration
+from sentry_sdk.integrations.logging import LoggingIntegration
+from sentry_sdk.types import Breadcrumb, BreadcrumbHint, Event, Hint
 
 from helium_connector import __version__
 from pyheliumedu.client import DEFAULT_API_URL
@@ -38,6 +43,41 @@ def configure_logging() -> None:
     logging.basicConfig(level=logging.INFO)
     logging.getLogger().setLevel(logging.INFO)
     logging.getLogger("httpx").setLevel(logging.WARNING)
+
+
+def configure_sentry() -> None:
+    """
+    Report errors, and a sample of requests, to Sentry when ``HELIUM_SENTRY_DSN`` is set. Request bodies, stack frames'
+    local variables and the query strings of requests to Helium are never sent, since they carry students' planner
+    content (tool arguments, search text).
+    """
+    dsn = os.environ.get("HELIUM_SENTRY_DSN")
+    if not dsn:
+        return
+    sentry_sdk.init(dsn=dsn,
+                    integrations=[AwsLambdaIntegration(), LoggingIntegration(level=None, event_level=logging.ERROR)],
+                    environment=os.environ.get("HELIUM_ENVIRONMENT"),
+                    release=__version__,
+                    send_default_pii=False,
+                    max_request_body_size="never",
+                    include_local_variables=False,
+                    traces_sample_rate=0.1,
+                    before_breadcrumb=_without_query,
+                    before_send=_scrubbed,
+                    before_send_transaction=_scrubbed)
+
+
+def _without_query(breadcrumb: Breadcrumb, hint: BreadcrumbHint) -> Breadcrumb:
+    breadcrumb.get("data", {}).pop("http.query", None)
+    return breadcrumb
+
+
+def _scrubbed(event: Event, hint: Hint) -> Event | None:
+    if "/status" in str(event.get("request", {}).get("url", "")):
+        return None
+    for span in cast(list[dict[str, Any]], event.get("spans", [])):
+        span.get("data", {}).pop("http.query", None)
+    return event
 
 
 @dataclass(frozen=True)
