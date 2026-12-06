@@ -5,6 +5,7 @@ from collections import OrderedDict
 from typing import Any
 
 import httpx
+import sentry_sdk
 from mcp.server.auth.provider import AccessToken
 
 from helium_connector.settings import AGENT, USER_CACHE_SECONDS, USER_CACHE_SIZE
@@ -38,6 +39,7 @@ class HeliumTokenVerifier:
             user = await self.user_for(token)
         except HeliumAuthError:
             return None
+        sentry_sdk.set_user({"id": user["id"]})
         return AccessToken(token=token, client_id="helium", scopes=[], subject=str(user["id"]))
 
     async def user_for(self, token: str) -> dict[str, Any]:

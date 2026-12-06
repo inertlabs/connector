@@ -5,9 +5,10 @@ from typing import Any
 from mangum import Mangum
 
 from helium_connector.app import create_app
-from helium_connector.settings import Settings, configure_logging
+from helium_connector.settings import Settings, configure_logging, configure_sentry
 
 configure_logging()
+configure_sentry()
 
 app = create_app(Settings.from_env())
 

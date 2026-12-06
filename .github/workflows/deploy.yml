@@ -87,3 +87,25 @@ jobs:
       terraform_api_token: ${{ secrets.TERRAFORM_API_TOKEN }}
       helium_bot_app_id: ${{ secrets.HELIUM_BOT_APP_ID }}
       helium_bot_private_key: ${{ secrets.HELIUM_BOT_PRIVATE_KEY }}
+
+  post-deploy:
+    name: Notify Sentry
+    needs: [determine-version, deploy]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout connector repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python "3.13"
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Notify Sentry of deploy
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          RELEASE_VERSION: ${{ needs.determine-version.outputs.version }}
+        run: |
+          pip install sentry-cli==3.6.2
+          SENTRY_PROPERTIES=sentry.properties sentry-cli releases deploys "$RELEASE_VERSION" new --env prod
