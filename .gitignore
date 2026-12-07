@@ -7,7 +7,7 @@
 *.pytest_cache
 *.mypy_cache
 .dmypy.json
-venv
+.venv
 dist/
 *.egg-info
 build
