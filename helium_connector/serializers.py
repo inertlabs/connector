@@ -163,7 +163,7 @@ def serialize_grades(grades: dict[str, Any], term_ids: set[int]) -> dict[str, An
             "title": course["title"],
             "overall_grade": _grade(course.get("overall_grade")),
             "grade_point": _grade(course.get("grade_point")),
-            "grade_scale": None if course.get("grade_scale_template") is None else _bands(course["grade_scale"]),
+            "grade_scale": None if course["grade_scale"] == group["grade_scale"] else _bands(course["grade_scale"]),
             "credits": course.get("credits"),
             "trend": _trend(course.get("trend")),
             "weighted": bool(course.get("has_weighted_grading")),
@@ -288,6 +288,17 @@ def grade_scale_name(template: int | None) -> str | None:
     return next((name for name, preset in GRADE_SCALE_PRESETS.items() if preset == template), None)
 
 
+def class_grade_scale_name(course: dict[str, Any]) -> str | None:
+    """
+    :param course: A class, as ``GET /planner/courses/`` returns it.
+    :return: Its own grade scale's preset name, ``custom`` for one that matches no preset, or None when it uses its
+             term's.
+    """
+    if course.get("grade_scale") is None:
+        return None
+    return grade_scale_name(course.get("grade_scale_template")) or "custom"
+
+
 def term_grade_scale_name(group: dict[str, Any]) -> str | None:
     """
     :param group: A class group, as ``GET /planner/coursegroups/`` returns it.
@@ -378,7 +389,7 @@ def _serialize_class(course: dict[str, Any],
         "teacher_email": course.get("teacher_email") or None,
         "website": course.get("website") or None,
         "credits": course.get("credits"),
-        "grade_scale": grade_scale_name(course.get("grade_scale_template")),
+        "grade_scale": class_grade_scale_name(course),
         "start_date": course.get("start_date"),
         "end_date": course.get("end_date"),
         "no_class_dates": [day.isoformat() for day in parse_no_class_dates(course["exceptions"])],

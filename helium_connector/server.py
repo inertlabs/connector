@@ -453,8 +453,8 @@ def create_server(settings: Settings, transport: httpx.AsyncBaseTransport | None
 
     @server.tool(title="Get grades",
                  description="Get the student's grades: each term's GPA, grade scale, and classes, with overall "
-                             "grade, grade point, the class's own grade scale when it has one (else the term's "
-                             "applies), credits, trend (up, down, or steady), weighted or points-based "
+                             "grade, grade point, the class's own grade scale when it differs from the term's (else "
+                             "the term's applies), credits, trend (up, down, or steady), weighted or points-based "
                              "grading, and each category's weight, average, and ungraded assignments; plus "
                              "cumulative_gpa, across the terms on the same grade scale as the most recent term with "
                              "one, other than the example schedule, plus any prior credits and GPA the student set in "

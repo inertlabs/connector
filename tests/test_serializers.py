@@ -59,15 +59,20 @@ class TestSerializeClasses(unittest.TestCase):
         groups = [{**COURSE_GROUPS[1], "id": 2, "grade_scale": plus_minus, "grade_scale_template": 2},
                   {**COURSE_GROUPS[1], "id": 3, "grade_scale": plus_minus, "grade_scale_template": None},
                   {**COURSE_GROUPS[1], "id": 4, "grade_scale": [], "grade_scale_template": 0}]
-        courses = [{**COURSES[0], "course_group": 2, "grade_scale_template": 1},
-                   {**COURSES[0], "id": 12, "course_group": 2, "grade_scale_template": None}]
+        whole_letter = [{"min_grade": 0.0, "grade_point": 0.0, "label": "F"},
+                        {"min_grade": 90.0, "grade_point": 4.0, "label": "A"}]
+        custom = [{"min_grade": 0.0, "grade_point": 0.0, "label": "F"},
+                  {"min_grade": 50.0, "grade_point": 3.7, "label": "A-"}]
+        courses = [{**COURSES[0], "course_group": 2, "grade_scale": whole_letter, "grade_scale_template": 1},
+                   {**COURSES[0], "id": 12, "course_group": 2, "grade_scale": None, "grade_scale_template": None},
+                   {**COURSES[0], "id": 13, "course_group": 2, "grade_scale": custom, "grade_scale_template": None}]
 
         # WHEN
         terms = serialize_classes(groups, courses, [], [], date(2026, 10, 1), False)
 
         # THEN
         self.assertEqual(["4.0 with +/-", "custom", None], [term["grade_scale"] for term in terms])
-        self.assertEqual(["4.0", None], [course["grade_scale"] for course in terms[0]["classes"]])
+        self.assertEqual(["4.0", None, "custom"], [course["grade_scale"] for course in terms[0]["classes"]])
 
     def test_dates_and_grading(self) -> None:
         # GIVEN
@@ -433,7 +438,7 @@ class TestSerializeGrades(unittest.TestCase):
                  "num_homework_graded": 0}
         bio = {"id": 10, "title": "BIO 151", "overall_grade": -1, "trend": None, "has_weighted_grading": True,
                "num_homework": 4, "num_homework_graded": 0, "points_earned": 0, "points_possible": 0,
-               "categories": [exams]}
+               "grade_scale": [], "categories": [exams]}
         grades = {"course_groups": [{"id": 2, "title": "Fall 2026", "overall_grade": 90.123, "trend": 0.0021,
                                      "grade_scale": [], "courses": [bio]},
                                     {"id": 1, "title": "Spring 2026", "overall_grade": 88, "grade_scale": [],
@@ -454,15 +459,15 @@ class TestSerializeGrades(unittest.TestCase):
 
     def test_gpa(self) -> None:
         # GIVEN
-        bio = {"id": 10, "title": "BIO 151", "overall_grade": 86.5, "grade_point": 3.25, "credits": "4.00",
-               "categories": []}
-        chem = {"id": 11, "title": "CHEM 101", "overall_grade": 81.0, "grade_point": 3.0, "credits": "4.00",
-                "categories": []}
-        art = {"id": 12, "title": "ART 101", "overall_grade": -1, "grade_point": -1, "credits": "0.00",
-               "categories": []}
         scale = [{"min_grade": 0.0, "grade_point": 0.0, "label": ""},
                  {"min_grade": 80.0, "grade_point": 3.0, "label": "B"},
                  {"min_grade": 85.0, "grade_point": 3.25, "label": "B+"}]
+        bio = {"id": 10, "title": "BIO 151", "overall_grade": 86.5, "grade_point": 3.25, "credits": "4.00",
+               "grade_scale": scale, "categories": []}
+        chem = {"id": 11, "title": "CHEM 101", "overall_grade": 81.0, "grade_point": 3.0, "credits": "4.00",
+                "grade_scale": scale, "categories": []}
+        art = {"id": 12, "title": "ART 101", "overall_grade": -1, "grade_point": -1, "credits": "0.00",
+               "grade_scale": scale, "categories": []}
         grades = {"course_groups": [{"id": 2, "title": "Fall 2026", "overall_grade": 83.75, "gpa": 3.125,
                                      "in_cumulative_gpa": True, "grade_scale": scale, "courses": [bio, chem, art]}],
                   "cumulative_gpa": 3.33333}
@@ -488,9 +493,13 @@ class TestSerializeGrades(unittest.TestCase):
                "grade_scale_template": 1, "grade_scale": whole_letter, "categories": []}
         term_scale = {"id": 11, "title": "CHEM 101", "overall_grade": 91, "grade_point": 3.7, "credits": "4.00",
                       "grade_scale_template": None, "grade_scale": plus_minus, "categories": []}
+        custom = {"id": 12, "title": "ART 101", "overall_grade": 55, "grade_point": 3.7, "credits": "4.00",
+                  "grade_scale_template": None, "categories": [],
+                  "grade_scale": [{"min_grade": 0.0, "grade_point": 0.0, "label": "F"},
+                                  {"min_grade": 50.0, "grade_point": 3.7, "label": "A-"}]}
         grades = {"course_groups": [{"id": 2, "title": "Fall 2026", "overall_grade": 91, "gpa": 3.85,
                                      "in_cumulative_gpa": True, "grade_scale": plus_minus,
-                                     "courses": [own, term_scale]}],
+                                     "courses": [own, term_scale, custom]}],
                   "cumulative_gpa": 3.85}
 
         # WHEN
@@ -499,6 +508,7 @@ class TestSerializeGrades(unittest.TestCase):
         # THEN
         self.assertEqual(["F", "A"], [band["label"] for band in classes[0]["grade_scale"]])
         self.assertIsNone(classes[1]["grade_scale"], "a class on its term's scale doesn't repeat it")
+        self.assertEqual([0.0, 50.0], [band["min_grade"] for band in classes[2]["grade_scale"]])
 
     def test_term_on_another_scale_doesnt_count_toward_cumulative(self) -> None:
         # GIVEN
