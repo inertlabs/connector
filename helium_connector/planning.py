@@ -11,9 +11,9 @@ from zoneinfo import ZoneInfo
 from dateutil.relativedelta import relativedelta
 from dateutil.rrule import rrulestr
 
-from helium_connector.models import WEEKDAYS, Course, CourseGroup, CycleSlot, DayCycleSchedule, Event, Homework, \
-    Meeting, Schedule, TermPlan, Weekday, WeekRotationSchedule
-from helium_connector.platform_enums import GRADE_SCALE_PRESETS, RECURRENCE_HORIZON_YEARS, UNGRADED
+from helium_connector.models import WEEKDAYS, Course, CourseGroup, CycleSlot, DayCycleSchedule, Event, GradeScale, \
+    Homework, Meeting, Schedule, TermPlan, Weekday, WeekRotationSchedule
+from helium_connector.platform_constants import GRADE_SCALE_PRESETS, RECURRENCE_HORIZON_YEARS, UNGRADED
 from helium_connector.serializers import describe_cycle, describe_cycle_days, describe_week_rotation, \
     grade_scale_name, occurs_within_horizon, parse_no_class_dates
 from helium_connector.settings import MAX_ASSIGNMENTS, MAX_EVENTS
@@ -148,7 +148,7 @@ def summarize(plan: TermPlan, term_grade_scale: str | None) -> dict[str, Any]:
 
     :param plan: The plan.
     :param term_grade_scale: An existing term's grade scale as ``list_classes`` names it (``custom`` included), in
-        place of the plan term's preset; ``None`` for a new term.
+        place of the plan term's own; ``None`` for a new term.
     :return: The term, each class, and the totals.
     """
     courses = []
@@ -159,7 +159,7 @@ def summarize(plan: TermPlan, term_grade_scale: str | None) -> dict[str, Any]:
         points_based = bool(course.categories) and all(category.weight == 0 for category in course.categories)
         courses.append({
             "title": course.title,
-            "grade_scale": course.grade_scale,
+            "grade_scale": _describe_grade_scale(course.grade_scale),
             "meets": [_describe_schedule(schedule) for schedule in course.schedules],
             "grading": None if not course.categories else "points-based" if points_based else "weighted",
             "categories": [category.title if points_based else f"{category.title} ({category.weight}%)"
@@ -186,7 +186,7 @@ def summarize(plan: TermPlan, term_grade_scale: str | None) -> dict[str, Any]:
     return {
         "term": {"title": plan.course_group.title, "start_date": plan.course_group.start_date.isoformat(),
                  "end_date": plan.course_group.end_date.isoformat(),
-                 "grade_scale": term_grade_scale or plan.course_group.grade_scale,
+                 "grade_scale": term_grade_scale or _describe_grade_scale(plan.course_group.grade_scale),
                  "no_class_dates": len(plan.course_group.no_class_dates)},
         "classes": courses,
         "events": listed_events,
@@ -219,7 +219,7 @@ def build_import(plan: TermPlan, time_zone: ZoneInfo) -> ImportPayload:
                                   "end_date": course_group.end_date.isoformat(), "shown_on_calendar": True,
                                   "exceptions": _exceptions(course_group.no_class_dates)})
     if course_group.grade_scale:
-        data["course_groups"][0]["grade_scale_template"] = GRADE_SCALE_PRESETS[course_group.grade_scale]
+        data["course_groups"][0].update(_grade_scale_fields(course_group.grade_scale))
     labels[("course_groups", 1)] = f"Term '{course_group.title}'"
 
     for course_id, course in enumerate(plan.courses, start=1):
@@ -232,7 +232,7 @@ def build_import(plan: TermPlan, time_zone: ZoneInfo) -> ImportPayload:
             if getattr(course, optional):
                 row[optional] = getattr(course, optional)
         if course.grade_scale:
-            row["grade_scale_template"] = GRADE_SCALE_PRESETS[course.grade_scale]
+            row.update(_grade_scale_fields(course.grade_scale))
         data["courses"].append(row)
         labels[("courses", course_id)] = f"Class '{course.title}'"
 
@@ -576,6 +576,20 @@ def _validate_event(event: Event, course_group: CourseGroup) -> list[str]:
 
 def _course_dates(course: Course, plan: TermPlan) -> tuple[date, date]:
     return course.start_date or plan.course_group.start_date, course.end_date or plan.course_group.end_date
+
+
+def _grade_scale_fields(grade_scale: GradeScale) -> dict[str, Any]:
+    if isinstance(grade_scale, str):
+        return {"grade_scale_template": GRADE_SCALE_PRESETS[grade_scale]}
+    return {"grade_scale": [{"min_grade": str(band.min_grade), "grade_point": str(band.grade_point),
+                             "label": band.label or ""} for band in grade_scale]}
+
+
+def _describe_grade_scale(grade_scale: GradeScale | None) -> str | list[dict[str, Any]] | None:
+    if grade_scale is None or isinstance(grade_scale, str):
+        return grade_scale
+    return [{"label": band.label or None, "min_grade": float(band.min_grade), "grade_point": float(band.grade_point)}
+            for band in grade_scale]
 
 
 def _exceptions(dates: list[date]) -> str:

@@ -19,7 +19,7 @@ from helium_connector.auth import HeliumTokenVerifier
 from helium_connector.models import ExistingTerm, ImportPlan, TermPlan
 from helium_connector.planning import build_import, describe_created, describe_import, existing_term, \
     explain_platform_errors, platform_messages, summarize, to_confirm, validate, warnings
-from helium_connector.platform_enums import OAUTH_SCOPES
+from helium_connector.platform_constants import OAUTH_SCOPES
 from helium_connector.serializers import due_between, expand_events, serialize_assignments, serialize_classes, \
     serialize_grades, serialize_needed_grade, serialize_notes, serialize_resources, term_grade_scale_name
 from helium_connector.settings import AGENT, DEFAULT_NOTES_PAGE_SIZE, DEFAULT_PAGE_SIZE, DEFAULT_WINDOW_DAYS, \

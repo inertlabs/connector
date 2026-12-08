@@ -3,8 +3,8 @@ from datetime import date, time, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from helium_connector.models import Category, Course, CourseGroup, CycleSlot, DayCycleSchedule, Event, Homework, \
-    Meeting, WeeklySchedule, WeekRotationSchedule
+from helium_connector.models import Category, Course, CourseGroup, CycleSlot, DayCycleSchedule, Event, GradeBand, \
+    Homework, Meeting, WeeklySchedule, WeekRotationSchedule
 from helium_connector.planning import (
     build_import,
     describe_rule,
@@ -17,7 +17,7 @@ from helium_connector.planning import (
     warnings,
 )
 from helium_connector.settings import MAX_ASSIGNMENTS, MAX_EVENTS
-from helium_connector.platform_enums import RECURRENCE_HORIZON_YEARS
+from helium_connector.platform_constants import RECURRENCE_HORIZON_YEARS
 from tests.testcase import given_a_plan
 
 
@@ -54,6 +54,29 @@ class TestBuildImport(unittest.TestCase):
         # THEN
         self.assertNotIn("grade_scale_template", data["courses"][0])
         self.assertEqual(1, data["courses"][1]["grade_scale_template"])
+
+    def test_custom_grade_scales_send_their_bands(self) -> None:
+        # GIVEN
+        degree = [GradeBand(min_grade=Decimal(0), grade_point=Decimal(0)),
+                  GradeBand(min_grade=Decimal(60), grade_point=Decimal(3), label="2:1"),
+                  GradeBand(min_grade=Decimal(70), grade_point=Decimal(4), label="First")]
+        plan = given_a_plan(course_group=CourseGroup(title="Autumn 2026", start_date=date(2026, 9, 21),
+                                                     end_date=date(2026, 12, 11), grade_scale=degree))
+        plan.courses[1] = plan.courses[1].model_copy(update={"grade_scale": degree[:2]})
+
+        # WHEN
+        data = build_import(plan, ZoneInfo("Europe/London")).data
+
+        # THEN
+        self.assertEqual([{"min_grade": "0", "grade_point": "0", "label": ""},
+                          {"min_grade": "60", "grade_point": "3", "label": "2:1"},
+                          {"min_grade": "70", "grade_point": "4", "label": "First"}],
+                         data["course_groups"][0]["grade_scale"])
+        self.assertNotIn("grade_scale_template", data["course_groups"][0])
+        self.assertEqual([{"min_grade": "0", "grade_point": "0", "label": ""},
+                          {"min_grade": "60", "grade_point": "3", "label": "2:1"}], data["courses"][1]["grade_scale"])
+        self.assertNotIn("grade_scale_template", data["courses"][1])
+        self.assertNotIn("grade_scale", data["courses"][0])
 
     def test_term_without_a_grade_scale_leaves_it_to_helium(self) -> None:
         # GIVEN
@@ -752,6 +775,23 @@ class TestWarningsAndSummary(unittest.TestCase):
         self.assertEqual([{"title": "Office Hours", "time": "15:00-16:00", "first": "2026-09-01",
                            "last": "2026-09-08", "occurrences": 2, "repeats": "weekly on Tue until 2026-09-08"}],
                          summary["events"])
+
+    def test_summary_shows_custom_grade_scale_bands(self) -> None:
+        # GIVEN
+        bands = [GradeBand(min_grade=Decimal(0), grade_point=Decimal(0)),
+                 GradeBand(min_grade=Decimal("50.5"), grade_point=Decimal(1), label="Pass")]
+        plan = given_a_plan(course_group=CourseGroup(title="Fall 2026", start_date=date(2026, 8, 31),
+                                                     end_date=date(2026, 12, 18), grade_scale=bands))
+        plan.courses[0] = plan.courses[0].model_copy(update={"grade_scale": bands})
+
+        # WHEN
+        summary = summarize(plan, None)
+
+        # THEN
+        expected = [{"label": None, "min_grade": 0.0, "grade_point": 0.0},
+                    {"label": "Pass", "min_grade": 50.5, "grade_point": 1.0}]
+        self.assertEqual(expected, summary["term"]["grade_scale"])
+        self.assertEqual(expected, summary["classes"][0]["grade_scale"])
 
     def test_summary_counts_each_occurrence_of_a_repeating_assignment(self) -> None:
         # GIVEN
