@@ -2,7 +2,7 @@ import unittest
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from helium_connector.platform_enums import RECURRENCE_HORIZON_YEARS
+from helium_connector.platform_constants import RECURRENCE_HORIZON_YEARS
 from helium_connector.serializers import (
     delta_to_text,
     due_between,

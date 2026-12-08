@@ -11,7 +11,7 @@ from dateutil.relativedelta import relativedelta
 from dateutil.rrule import rrulestr
 
 from helium_connector.models import WEEKDAYS
-from helium_connector.platform_enums import GRADE_SCALE_PRESETS, NO_GRADE, RECURRENCE_HORIZON_YEARS, \
+from helium_connector.platform_constants import GRADE_SCALE_PRESETS, NO_GRADE, RECURRENCE_HORIZON_YEARS, \
     RESOURCE_CONDITIONS, RESOURCE_STATUSES
 from helium_connector.settings import MAX_NOTE_CHARS
 

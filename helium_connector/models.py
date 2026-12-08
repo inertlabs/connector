@@ -4,7 +4,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from helium_connector.platform_enums import GradeScalePreset
+from helium_connector.platform_constants import MAX_CYCLE_LENGTH, MAX_GRADE_SCALE_BANDS, MIN_CYCLE_LENGTH, \
+    MIN_GRADE_SCALE_BANDS, GradeScalePreset
 from helium_connector.settings import MAX_ASSIGNMENTS, MAX_EVENTS
 
 Weekday = Literal["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
@@ -34,7 +35,7 @@ class CycleSlot(_Input):
     When a class meets on some days of a day cycle.
     """
 
-    cycle_days: list[int] = Field(min_length=1, max_length=20,
+    cycle_days: list[int] = Field(min_length=1, max_length=MAX_CYCLE_LENGTH,
                                   description="The cycle days the class meets at these times, counting from 1 (on "
                                               "an A/B Day cycle, 1 is A and 2 is B).")
     start_time: time = Field(description="Local start time.")
@@ -70,19 +71,33 @@ class WeekRotationSchedule(_Schedule):
 
 class DayCycleSchedule(_Schedule):
     """
-    A class on a rotating cycle of school days (A/B Day, or a numbered 6-day, 7-day, 8-day, or 10-day cycle).
+    A class on a rotating cycle of school days: A/B Day, or a numbered cycle (Day 1, Day 2, and so on).
     """
 
     pattern: Literal["day_cycle"]
-    cycle_length: int = Field(ge=2, le=20,
+    cycle_length: int = Field(ge=MIN_CYCLE_LENGTH, le=MAX_CYCLE_LENGTH,
                               description="School days in one cycle (2 for A/B Day). The cycle advances one day per "
                                           "school day, Monday to Friday, skipping the term's no-class dates.")
     day_one: date = Field(description="A school day within the class's dates that is cycle Day 1 (an A Day, on an "
                                       "A/B Day cycle). The cycle counts school days from it.")
-    slots: list[CycleSlot] = Field(min_length=1, max_length=20)
+    slots: list[CycleSlot] = Field(min_length=1, max_length=MAX_CYCLE_LENGTH)
 
 
 Schedule = Annotated[WeeklySchedule | WeekRotationSchedule | DayCycleSchedule, Field(discriminator="pattern")]
+
+
+class GradeBand(_Input):
+    """
+    One band of a grade scale: a class grade at or above `min_grade` earns `grade_point`.
+    """
+
+    min_grade: Decimal = Field(description="The lowest class grade percentage in the band.")
+    grade_point: Decimal = Field(description="The grade point the band earns.")
+    label: str | None = Field(default=None, description="The band's letter or name, e.g. `A-` or `2:1`.")
+
+
+GradeBands = Annotated[list[GradeBand], Field(min_length=MIN_GRADE_SCALE_BANDS, max_length=MAX_GRADE_SCALE_BANDS)]
+GradeScale = GradeScalePreset | GradeBands
 
 
 class Category(_Input):
@@ -134,12 +149,12 @@ class Course(_Input):
     credits: Decimal | None = Field(default=None,
                                     description="Credit hours. Syllabi often leave these out, though the student "
                                                 "knows them. Unset imports as 0.")
-    grade_scale: GradeScalePreset | None = Field(
+    grade_scale: GradeScale | None = Field(
         default=None,
-        description="The class's own grade scale, only when its syllabus grades differently from the term's (whole "
-                    "letters in a term graded with +/-, say). preview_import_term reports one Helium doesn't accept "
-                    "for a new term; in a term already in Helium, one that doesn't fit uses the term's. Unset uses "
-                    "the term's.")
+        description="The class's own grade scale (a preset's name, or its bands when no preset matches it), only "
+                    "when its syllabus grades differently from the term's (whole letters in a term graded with +/-, "
+                    "say). preview_import_term reports one Helium doesn't accept for a new term; in a term already in "
+                    "Helium, one that doesn't fit uses the term's. Unset uses the term's.")
     room: str | None = Field(default=None, description="Where the class meets in person.")
     is_online: bool = Field(default=False, description="The class meets online, with no room.")
     teacher_name: str | None = None
@@ -184,10 +199,11 @@ class CourseGroup(_Input):
     end_date: date
     no_class_dates: list[date] = Field(default_factory=list, max_length=366,
                                        description="Days no class meets (holidays, breaks).")
-    grade_scale: GradeScalePreset | None = Field(
+    grade_scale: GradeScale | None = Field(
         default=None,
-        description="The school's grade scale, which turns class grades into grade points for GPA. Unset copies the "
-                    "student's most recent term's, or none (no GPA) for their first term.")
+        description="The school's grade scale, which turns class grades into grade points for GPA: a preset's name, "
+                    "or the scale's bands when no preset matches it. Unset copies the student's most recent term's, "
+                    "or none (no GPA) for their first term.")
 
 
 class TermPlan(_Input):

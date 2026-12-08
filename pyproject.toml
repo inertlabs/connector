@@ -52,7 +52,7 @@ version = { attr = "helium_connector.__version__" }
 
 [tool.coverage.run]
 omit = [
-    "venv/**",
+    ".venv/**",
     "*/tests/**",
     "helium_connector/__main__.py",
 ]
@@ -84,4 +84,4 @@ ignore_missing_imports = true
 [tool.flake8]
 max-line-length = 119
 statistics = true
-exclude = "venv/*,build/*,dist/*,.egg-info/*"
+exclude = ".venv/*,build/*,dist/*,.egg-info/*"

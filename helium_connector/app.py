@@ -14,7 +14,7 @@ from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from helium_connector import __version__
-from helium_connector.platform_enums import OAUTH_SCOPES
+from helium_connector.platform_constants import OAUTH_SCOPES
 from helium_connector.server import create_server
 from helium_connector.settings import DOCS_URL, MCP_PATH, WELL_KNOWN_DIR, Settings
 

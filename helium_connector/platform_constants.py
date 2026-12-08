@@ -1,5 +1,5 @@
 # AUTO-GENERATED — DO NOT EDIT.
-# Written from platform/helium/common/enums.py by:
+# Written from platform/helium/common/enums.py and limits.py by:
 #   platform/bin/sync-shared-constants.py
 
 from typing import Final, Literal
@@ -28,6 +28,10 @@ RESOURCE_CONDITIONS: Final = (
 UNGRADED: Final = "-1/100"
 NO_GRADE: Final = -1
 RECURRENCE_HORIZON_YEARS: Final = 5
+MIN_CYCLE_LENGTH: Final = 2
+MAX_CYCLE_LENGTH: Final = 20
+MIN_GRADE_SCALE_BANDS: Final = 2
+MAX_GRADE_SCALE_BANDS: Final = 20
 GradeScalePreset = Literal[
     "4.0",
     "4.0 with +/-",
