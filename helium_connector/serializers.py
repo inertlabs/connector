@@ -301,7 +301,7 @@ def class_grade_scale_name(course: dict[str, Any]) -> str | None:
 
 def term_grade_scale_name(group: dict[str, Any]) -> str | None:
     """
-    :param group: A class group, as ``GET /planner/coursegroups/`` returns it.
+    :param group: A course group, as ``GET /planner/coursegroups/`` returns it.
     :return: Its grade scale's preset name, ``custom`` for one that matches no preset, or None for no scale.
     """
     if not group.get("grade_scale"):
