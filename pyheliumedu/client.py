@@ -93,7 +93,7 @@ class HeliumClient:
 
         :param data: The import, shaped like ``GET /importexport/export/``.
         :param dry_run: Validate the import without keeping it.
-        :param course_group_id: An existing class group to import every class into, in place of ``data``'s class
+        :param course_group_id: An existing course group to import every class into, in place of ``data``'s class
                                 groups (which aren't imported).
         :return: What was imported.
         :raises: :class:`~pyheliumedu.exception.HeliumValidationError`: When Helium rejects the data.
@@ -136,16 +136,16 @@ class HeliumClient:
 
     async def list_course_groups(self) -> list[dict[str, Any]]:
         """
-        List the account's class groups (terms).
+        List the account's course groups (terms).
 
-        :return: The class groups, as ``GET /planner/coursegroups/`` returns them.
+        :return: The course groups, as ``GET /planner/coursegroups/`` returns them.
         :raises: :class:`~pyheliumedu.exception.HeliumError`: When Helium refuses the request or can't be reached.
         """
         return await self._get_list("/planner/coursegroups/")
 
     async def list_courses(self) -> list[dict[str, Any]]:
         """
-        List the account's classes, across all class groups.
+        List the account's classes, across all course groups.
 
         :return: The classes, as ``GET /planner/courses/`` returns them.
         :raises: :class:`~pyheliumedu.exception.HeliumError`: When Helium refuses the request or can't be reached.
@@ -229,7 +229,7 @@ class HeliumClient:
 
     async def get_grades(self) -> dict[str, Any]:
         """
-        Get the account's grades: class groups, then classes, then categories, as Helium calculates them.
+        Get the account's grades: course groups, then classes, then categories, as Helium calculates them.
 
         :return: The grades, as ``GET /planner/grades/`` returns them.
         :raises: :class:`~pyheliumedu.exception.HeliumError`: When Helium refuses the request or can't be reached.

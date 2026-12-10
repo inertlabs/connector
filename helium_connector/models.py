@@ -189,7 +189,7 @@ class Event(_Input):
 
 class CourseGroup(_Input):
     """
-    The term the classes belong to (a Class Group in Helium). One term holds every class the student takes in it.
+    The term the classes belong to. One term holds every class the student takes in it.
     """
 
     model_config = ConfigDict(title="Term")

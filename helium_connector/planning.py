@@ -132,7 +132,7 @@ def existing_term(course_group: dict[str, Any]) -> CourseGroup:
     """
     A term already in Helium, as a plan's term, so classes added to it are checked against its dates.
 
-    :param course_group: The class group, as ``GET /planner/coursegroups/`` returns it.
+    :param course_group: The course group, as ``GET /planner/coursegroups/`` returns it.
     :return: The term.
     """
     return CourseGroup.model_construct(title=course_group["title"],
