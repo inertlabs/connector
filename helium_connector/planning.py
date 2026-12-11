@@ -12,8 +12,9 @@ from dateutil.relativedelta import relativedelta
 from dateutil.rrule import rrulestr
 
 from helium_connector.models import WEEKDAYS, Course, CourseGroup, CycleSlot, DayCycleSchedule, Event, GradeScale, \
-    Homework, Meeting, Schedule, TermPlan, Weekday, WeekRotationSchedule
-from helium_connector.platform_constants import GRADE_SCALE_PRESETS, RECURRENCE_HORIZON_YEARS, UNGRADED
+    Homework, Meeting, Resource, Schedule, TermPlan, Weekday, WeekRotationSchedule
+from helium_connector.platform_constants import GRADE_SCALE_PRESETS, RECURRENCE_HORIZON_YEARS, RESOURCE_STATUSES, \
+    UNGRADED
 from helium_connector.serializers import describe_cycle, describe_cycle_days, describe_week_rotation, \
     grade_scale_name, occurs_within_horizon, parse_no_class_dates
 from helium_connector.settings import MAX_ASSIGNMENTS, MAX_EVENTS
@@ -21,7 +22,8 @@ from helium_connector.settings import MAX_ASSIGNMENTS, MAX_EVENTS
 _MAX_EXPANDED_OCCURRENCES: Final = max(MAX_ASSIGNMENTS, MAX_EVENTS) + 1
 _PLAN_FIELD_NAMES = {"grade_scale_template": "grade_scale", "exceptions": "no_class_dates"}
 _SECTION_NAMES = {"course_groups": "terms", "courses": "classes", "course_schedules": "schedules",
-                  "categories": "categories", "homework": "assignments", "events": "events"}
+                  "categories": "categories", "resource_groups": "resource_groups", "resources": "resources",
+                  "homework": "assignments", "events": "events"}
 _SHORT_DAYS = {"sunday": "Sun", "monday": "Mon", "tuesday": "Tue", "wednesday": "Wed", "thursday": "Thu",
                "friday": "Fri", "saturday": "Sat"}
 _ICALENDAR_SHORT_DAYS = {day[:2].upper(): short for day, short in _SHORT_DAYS.items()}
@@ -54,6 +56,7 @@ def validate(plan: TermPlan) -> list[str]:
 
     for course in plan.courses:
         problems += _validate_course(course, plan)
+    problems += _validate_shared_resources(plan)
     for event in plan.events:
         problems += _validate_event(event, course_group)
 
@@ -142,14 +145,18 @@ def existing_term(course_group: dict[str, Any]) -> CourseGroup:
                                        grade_scale=grade_scale_name(course_group.get("grade_scale_template")))
 
 
-def summarize(plan: TermPlan, term_grade_scale: str | None) -> dict[str, Any]:
+def summarize(plan: TermPlan,
+              term_grade_scale: str | None,
+              existing_resource_groups: Iterable[dict[str, Any]]) -> dict[str, Any]:
     """
     Describe what a plan creates, for the student to confirm.
 
     :param plan: The plan.
     :param term_grade_scale: An existing term's grade scale as ``list_classes`` names it (``custom`` included), in
         place of the plan term's own; ``None`` for a new term.
-    :return: The term, each class, and the totals.
+    :param existing_resource_groups: The account's resource groups, as ``GET /planner/resourcegroups/`` returns them.
+    :return: The term, each class, its resource groups (each saying whether its resources go into a group already in
+        Helium), and the totals.
     """
     courses = []
     for course in plan.courses:
@@ -170,6 +177,7 @@ def summarize(plan: TermPlan, term_grade_scale: str | None) -> dict[str, Any]:
                           for homework, days in due_days if homework.recurrence_rule],
             "first_due": dues[0].isoformat() if dues else None,
             "last_due": dues[-1].isoformat() if dues else None,
+            "resources": [f"{resource.title} ({resource.group})" for resource in course.resources],
         })
     listed_events = []
     for event in plan.events:
@@ -183,16 +191,26 @@ def summarize(plan: TermPlan, term_grade_scale: str | None) -> dict[str, Any]:
             "occurrences": len(days),
             "repeats": describe_rule(event.recurrence_rule) if event.recurrence_rule else None,
         })
+    reused = {group["title"].strip().casefold() for group in existing_resource_groups
+              if group["shown_on_calendar"] and not group["example_schedule"]}
+    group_titles: dict[str, str] = {}
+    for course in plan.courses:
+        for resource in course.resources:
+            group_titles.setdefault(resource.group.casefold(), resource.group)
     return {
         "term": {"title": plan.course_group.title, "start_date": plan.course_group.start_date.isoformat(),
                  "end_date": plan.course_group.end_date.isoformat(),
                  "grade_scale": term_grade_scale or _describe_grade_scale(plan.course_group.grade_scale),
                  "no_class_dates": len(plan.course_group.no_class_dates)},
         "classes": courses,
+        "resource_groups": [{"title": title, "already_in_helium": key in reused}
+                            for key, title in group_titles.items()],
         "events": listed_events,
         "totals": {"classes": len(plan.courses),
                    "categories": sum(len(course.categories) for course in plan.courses),
                    "assignments": sum(course["assignments"] for course in courses),
+                   "resources": len({_resource_key(resource) for course in plan.courses
+                                     for resource in course.resources}),
                    "events": sum(event["occurrences"] for event in listed_events)},
     }
 
@@ -221,6 +239,7 @@ def build_import(plan: TermPlan, time_zone: ZoneInfo) -> ImportPayload:
     if course_group.grade_scale:
         data["course_groups"][0].update(_grade_scale_fields(course_group.grade_scale))
     labels[("course_groups", 1)] = f"Term '{course_group.title}'"
+    resource_ids = _add_resources(plan, data, labels)
 
     for course_id, course in enumerate(plan.courses, start=1):
         start_date, end_date = _course_dates(course, plan)
@@ -252,11 +271,14 @@ def build_import(plan: TermPlan, time_zone: ZoneInfo) -> ImportPayload:
             labels[("categories", category_id)] = f"Category '{category.title}' ({course.title})"
 
         skip = _no_class_dates(course, plan)
+        class_resources = {resource.title.casefold(): resource_ids[_resource_key(resource)]
+                           for resource in course.resources}
         for homework in course.homework:
             homework_id = len(data["homework"]) + 1
             homework_category = category_ids.get(homework.category.casefold()) if homework.category else None
             data["homework"].append({"id": homework_id, "course": course_id, "category": homework_category,
                                      "title": homework.title, "current_grade": UNGRADED,
+                                     "resources": [class_resources[title.casefold()] for title in homework.resources],
                                      **_item_timing(homework, skip, end_date, time_zone)})
             repeats = f" repeating from {homework.due_date.isoformat()}" if homework.recurrence_rule else ""
             labels[("homework", homework_id)] = f"Assignment '{homework.title}' ({course.title}){repeats}"
@@ -479,10 +501,36 @@ def _validate_course(course: Course, plan: TermPlan) -> list[str]:
             problems.append(f"{name}: category '{category.title}' is listed more than once.")
         titles.add(category.title.casefold())
 
+    resource_titles: set[str] = set()
+    for resource in course.resources:
+        if resource.title.casefold() in resource_titles:
+            problems.append(f"{name}: resource '{resource.title}' is listed more than once.")
+        resource_titles.add(resource.title.casefold())
+
     for homework in course.homework:
-        problems += _validate_homework(name, homework, titles, start_date, end_date, no_class_dates)
+        problems += _validate_homework(name, homework, titles, resource_titles, start_date, end_date,
+                                       no_class_dates)
 
     return problems
+
+
+def _validate_shared_resources(plan: TermPlan) -> list[str]:
+    problems: list[str] = []
+    first: dict[tuple[str, str], Resource] = {}
+    reported: set[tuple[str, str]] = set()
+    for course in plan.courses:
+        for resource in course.resources:
+            key = _resource_key(resource)
+            other = first.setdefault(key, resource)
+            if (other.website, other.status) != (resource.website, resource.status) and key not in reported:
+                problems.append(f"Resource '{resource.title}' ({resource.group}) is listed with a different website "
+                                f"or status in different classes; list it the same way in each.")
+                reported.add(key)
+    return problems
+
+
+def _resource_key(resource: Resource) -> tuple[str, str]:
+    return resource.group.casefold(), resource.title.casefold()
 
 
 def _validate_schedule(name: str,
@@ -527,6 +575,7 @@ def _validate_day_cycle(item: str,
 def _validate_homework(name: str,
                        homework: Homework,
                        category_titles: set[str],
+                       resource_titles: set[str],
                        start_date: date,
                        end_date: date,
                        no_class_dates: set[date]) -> list[str]:
@@ -534,6 +583,9 @@ def _validate_homework(name: str,
     item = f"{name}, assignment '{homework.title}'"
     if homework.category and homework.category.casefold() not in category_titles:
         problems.append(f"{item}: category '{homework.category}' isn't one of the class's categories.")
+    for title in homework.resources:
+        if title.casefold() not in resource_titles:
+            problems.append(f"{item}: resource '{title}' isn't one of the class's resources.")
     if not start_date <= homework.due_date <= end_date:
         problems.append(f"{item}: due {homework.due_date}, outside the class's dates ({start_date} to "
                         f"{end_date}).")
@@ -576,6 +628,34 @@ def _validate_event(event: Event, course_group: CourseGroup) -> list[str]:
 
 def _course_dates(course: Course, plan: TermPlan) -> tuple[date, date]:
     return course.start_date or plan.course_group.start_date, course.end_date or plan.course_group.end_date
+
+
+def _add_resources(plan: TermPlan,
+                   data: dict[str, Any],
+                   labels: dict[tuple[str, int], str]) -> dict[tuple[str, str], int]:
+    group_ids: dict[str, int] = {}
+    resource_ids: dict[tuple[str, str], int] = {}
+    for course_id, course in enumerate(plan.courses, start=1):
+        for resource in course.resources:
+            key = _resource_key(resource)
+            if key in resource_ids:
+                data["resources"][resource_ids[key] - 1]["courses"].append(course_id)
+                continue
+            if resource.group.casefold() not in group_ids:
+                group_id = len(data["resource_groups"]) + 1
+                group_ids[resource.group.casefold()] = group_id
+                data["resource_groups"].append({"id": group_id, "title": resource.group, "shown_on_calendar": True})
+                labels[("resource_groups", group_id)] = f"Resource group '{resource.group}'"
+            resource_id = len(data["resources"]) + 1
+            resource_ids[key] = resource_id
+            row: dict[str, Any] = {"id": resource_id, "resource_group": group_ids[resource.group.casefold()],
+                                   "title": resource.title, "status": RESOURCE_STATUSES.index(resource.status),
+                                   "courses": [course_id]}
+            if resource.website:
+                row["website"] = resource.website
+            data["resources"].append(row)
+            labels[("resources", resource_id)] = f"Resource '{resource.title}' ({resource.group})"
+    return resource_ids
 
 
 def _grade_scale_fields(grade_scale: GradeScale) -> dict[str, Any]:

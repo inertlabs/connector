@@ -4,7 +4,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from helium_connector.models import Category, Course, CourseGroup, CycleSlot, DayCycleSchedule, Event, GradeBand, \
-    Homework, Meeting, WeeklySchedule, WeekRotationSchedule
+    Homework, Meeting, Resource, WeeklySchedule, WeekRotationSchedule
 from helium_connector.planning import (
     build_import,
     describe_rule,
@@ -279,6 +279,28 @@ class TestBuildImport(unittest.TestCase):
         course_ids = {course["id"] for course in data["courses"]}
         self.assertTrue(all(row["course"] in course_ids for row in data["course_schedules"] + data["homework"]))
 
+    def test_resources_are_shared_across_classes_and_linked_to_assignments(self) -> None:
+        # GIVEN
+        bio, eng = given_a_plan().courses
+        portal = Resource(title="Canvas", group="Links", website="https://canvas.example.edu", status="Digital")
+        bio = bio.model_copy(update={
+            "resources": [Resource(title="Campbell Biology", group="Textbooks"), portal],
+            "homework": [bio.homework[0].model_copy(update={"resources": ["campbell biology", "Canvas"]})]})
+        eng = eng.model_copy(update={"resources": [portal.model_copy(update={"group": "links"})]})
+        plan = given_a_plan(courses=[bio, eng])
+
+        # WHEN
+        data = build_import(plan, ZoneInfo("America/Chicago")).data
+
+        # THEN
+        self.assertEqual([{"id": 1, "title": "Textbooks", "shown_on_calendar": True},
+                          {"id": 2, "title": "Links", "shown_on_calendar": True}], data["resource_groups"])
+        self.assertEqual([{"id": 1, "resource_group": 1, "title": "Campbell Biology", "status": 4, "courses": [1]},
+                          {"id": 2, "resource_group": 2, "title": "Canvas", "status": 7,
+                           "website": "https://canvas.example.edu", "courses": [1, 2]}], data["resources"])
+        self.assertEqual([1, 2], data["homework"][0]["resources"])
+        self.assertEqual([], data["homework"][1]["resources"])
+
 
 class TestScheduleRows(unittest.TestCase):
     def given_rows(self, *schedules: WeeklySchedule | WeekRotationSchedule | DayCycleSchedule) -> list[dict]:
@@ -462,7 +484,7 @@ class TestDescribeSchedules(unittest.TestCase):
                              slots=[CycleSlot(cycle_days=[1, 4], start_time=time(9), end_time=time(10))])])])
 
         # WHEN
-        meets = summarize(plan, None)["classes"][0]["meets"]
+        meets = summarize(plan, None, [])["classes"][0]["meets"]
 
         # THEN
         self.assertEqual(["Week B (Week A includes 2026-09-02): Tue 13:00-14:00",
@@ -631,6 +653,25 @@ class TestValidate(unittest.TestCase):
             CourseGroup(title="Fall", start_date=date(2026, 8, 31), end_date=date(2026, 12, 18),
                         no_class_dates=[date(2026, 9, 1)] * 367)
 
+    def test_resource_problems(self) -> None:
+        # GIVEN
+        bio, eng = given_a_plan().courses
+        bio = bio.model_copy(update={
+            "resources": [Resource(title="Canvas", group="Links"), Resource(title="canvas", group="Links")],
+            "homework": [bio.homework[0].model_copy(update={"resources": ["Lab Kit"]})]})
+        eng = eng.model_copy(update={"resources": [Resource(title="Canvas", group="Links", status="Digital")]})
+        plan = given_a_plan(courses=[bio, eng])
+
+        # WHEN
+        problems = validate(plan)
+
+        # THEN
+        self.assertEqual(["Class 'BIO 151': resource 'canvas' is listed more than once.",
+                          "Class 'BIO 151', assignment 'Problem Set 1': resource 'Lab Kit' isn't one of the "
+                          "class's resources.",
+                          "Resource 'Canvas' (Links) is listed with a different website or status in different "
+                          "classes; list it the same way in each."], problems)
+
 
 class TestWarningsAndSummary(unittest.TestCase):
     def test_warnings(self) -> None:
@@ -757,10 +798,11 @@ class TestWarningsAndSummary(unittest.TestCase):
         plan = given_a_plan()
 
         # WHEN
-        summary = summarize(plan, None)
+        summary = summarize(plan, None, [])
 
         # THEN
-        self.assertEqual({"classes": 2, "categories": 2, "assignments": 3, "events": 2}, summary["totals"])
+        self.assertEqual({"classes": 2, "categories": 2, "assignments": 3, "resources": 0, "events": 2},
+                         summary["totals"])
         bio = summary["classes"][0]
         self.assertEqual([], bio["repeating"])
         self.assertEqual(["Mon/Wed/Fri 10:00-10:50; Mon 14:00-16:50"], bio["meets"])
@@ -768,7 +810,7 @@ class TestWarningsAndSummary(unittest.TestCase):
         self.assertEqual(["Homework (40%)", "Exams (60%)"], bio["categories"])
         self.assertEqual("4.0 with +/-", summary["term"]["grade_scale"])
         self.assertIsNone(bio["grade_scale"])
-        self.assertEqual("custom", summarize(plan, "custom")["term"]["grade_scale"],
+        self.assertEqual("custom", summarize(plan, "custom", [])["term"]["grade_scale"],
                          "an existing term's scale is named as list_classes names it")
         self.assertEqual(("2026-09-14", "2026-12-14"), (bio["first_due"], bio["last_due"]))
         self.assertIsNone(summary["classes"][1]["grading"])
@@ -785,7 +827,7 @@ class TestWarningsAndSummary(unittest.TestCase):
         plan.courses[0] = plan.courses[0].model_copy(update={"grade_scale": bands})
 
         # WHEN
-        summary = summarize(plan, None)
+        summary = summarize(plan, None, [])
 
         # THEN
         expected = [{"label": None, "min_grade": 0.0, "grade_point": 0.0},
@@ -801,7 +843,7 @@ class TestWarningsAndSummary(unittest.TestCase):
             Homework(title="Final", due_date=date(2026, 12, 14))])])
 
         # WHEN
-        summary = summarize(plan, None)
+        summary = summarize(plan, None, [])
 
         # THEN
         mat = summary["classes"][0]
@@ -817,7 +859,7 @@ class TestWarningsAndSummary(unittest.TestCase):
                                           recurrence_rule="FREQ=WEEKLY;BYDAY=FR")])
 
         # WHEN
-        summary = summarize(plan, None)
+        summary = summarize(plan, None, [])
 
         # THEN
         self.assertEqual([{"title": "Club", "time": "18:00", "first": "2026-12-04", "last": "2026-12-18",
@@ -842,7 +884,7 @@ class TestWarningsAndSummary(unittest.TestCase):
                             events=[Event(title="Add/drop deadline", start_date=date(2026, 9, 11))])
 
         # WHEN
-        summary = summarize(plan, None)
+        summary = summarize(plan, None, [])
 
         # THEN
         self.assertEqual("points-based", summary["classes"][0]["grading"])
