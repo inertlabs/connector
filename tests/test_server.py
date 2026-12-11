@@ -14,7 +14,7 @@ from starlette.applications import Starlette
 
 from helium_connector import app as app_module
 from helium_connector.app import create_app
-from helium_connector.models import Course, Homework
+from helium_connector.models import Course, Homework, Resource
 from helium_connector.server import BEFORE_IMPORT
 from helium_connector.settings import DOCS_URL, Settings
 from tests.testcase import IMPORT_COUNTS, TOKEN, AsyncTestCase, given_a_plan, uploaded_import
@@ -244,6 +244,26 @@ class TestPreview(McpTestCase):
         request = self.helium.requested("POST", "/importexport/import/")[0]
         self.assertEqual("true", request.url.params["dry_run"])
         self.assertEqual("2026-09-14T23:59:00-05:00", uploaded_import(request)["homework"][0]["start"])
+
+    async def test_preview_says_which_resource_groups_are_already_in_helium(self) -> None:
+        # GIVEN
+        self.helium.answer("GET", "/planner/resourcegroups/", body=[
+            {"id": 1, "title": " textbooks", "shown_on_calendar": True, "example_schedule": False},
+            {"id": 2, "title": "Supplies", "shown_on_calendar": True, "example_schedule": True},
+            {"id": 3, "title": "Links", "shown_on_calendar": False, "example_schedule": False}])
+        bio, eng = given_a_plan().courses
+        bio = bio.model_copy(update={"resources": [Resource(title="Campbell Biology", group="Textbooks"),
+                                                   Resource(title="Goggles", group="Supplies"),
+                                                   Resource(title="Canvas", group="Links")]})
+
+        # WHEN
+        result = await self.call("preview_import_term", plan=self.plan_arguments(courses=[bio, eng]))
+
+        # THEN
+        self.assertEqual([{"title": "Textbooks", "already_in_helium": True},
+                          {"title": "Supplies", "already_in_helium": False},
+                          {"title": "Links", "already_in_helium": False}],
+                         result["structuredContent"]["summary"]["resource_groups"])
 
     async def test_problems_stop_before_helium(self) -> None:
         # WHEN

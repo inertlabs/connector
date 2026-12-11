@@ -67,8 +67,11 @@ INSTRUCTIONS: Final = (
     "class is online, meeting times that differ by day, whether a lecture and its lab are graded together, the "
     "grading scheme, the school's grade scale for GPA, the days and last date of recurring work, and due times for "
     "work due in class. Ask the student about anything the sources leave unclear rather than guessing, and leave a "
-    "value unset when it's still unknown. A term's grade scale comes from the school; give a class its own only when "
-    "its syllabus grades differently (whole letters in a term graded with +/-, say).\n\n"
+    "value unset when it's still unknown. Ask, too, about the textbooks, software, supplies, and links (the "
+    "school's learning platform, a publisher's homework site) each class uses, including ones the syllabus doesn't "
+    "list, whether the student already has them, and which assignments use them. A term's grade scale comes from "
+    "the school; give a class its own only when its syllabus grades differently (whole letters in a term graded "
+    "with +/-, say).\n\n"
     "preview_import_term and preview_import_ics check an import with Helium without saving anything. "
     "preview_import_term returns problems to fix, warnings, what the plan leaves unset (to_confirm), and a summary to "
     "confirm with the student before importing. Dates and times in a plan are local: Helium places them in "
@@ -103,6 +106,8 @@ fill gaps from what's typical. Ask especially about:
    - the time of day for work due in class or due "that week"
    - how each class is graded: weighted categories and their weights, or points
    - my school's grade scale for GPA (like 4.0 with +/-), and any class whose syllabus grades differently
+   - the textbooks, software, supplies, and links (like my school's learning platform) each class uses, including \
+ones the syllabus doesn't list, whether I already have them, and which assignments use them
    - which class each calendar file is for, or each entry when one file covers several classes
    If something is still unknown after asking, leave it out rather than guessing.
 3. Check the plan with preview_import_term. Fix every problem it lists, and ask me about what it lists under \
@@ -233,6 +238,7 @@ def create_server(settings: Settings, transport: httpx.AsyncBaseTransport | None
                    term_grade_scale: str | None) -> dict[str, Any]:
         outcome = "ready" if dry_run else "imported"
         payload = build_import(plan, time_zone)
+        resource_groups = await client.list_resource_groups() if payload.data["resource_groups"] else []
         try:
             result = await client.import_data(payload.data, dry_run=dry_run, course_group_id=course_group_id)
         except HeliumValidationError as e:
@@ -240,17 +246,17 @@ def create_server(settings: Settings, transport: httpx.AsyncBaseTransport | None
                     "problems": explain_platform_errors((e.meta or {}).get("errors"), payload.labels)}
         if dry_run:
             return {"ready": True, "saved": False, "before_import": BEFORE_IMPORT, "time_zone": time_zone.key,
-                    "summary": summarize(plan, term_grade_scale), **_notes(plan)}
+                    "summary": summarize(plan, term_grade_scale, resource_groups), **_notes(plan)}
         logger.info(f"Imported {len(plan.courses)} class(es)")
         return {"imported": True, **describe_import(plan, result.counts, result.ids, course_group_id),
-                **_notes(plan), "summary": summarize(plan, term_grade_scale),
+                **_notes(plan), "summary": summarize(plan, term_grade_scale, resource_groups),
                 "open_in_helium": f"{settings.app_url}/classes"}
 
     @server.tool(title="Preview a term import",
-                 description="Check a term's assignments, events, classes, meeting times, and grading categories "
-                             "against what Helium accepts, without saving anything: a new term, or classes for one "
-                             "already in Helium. Returns every problem to fix, or a summary of what import_term would "
-                             "create, with what the plan leaves unset.",
+                 description="Check a term's assignments, events, classes, meeting times, grading categories, and "
+                             "resources against what Helium accepts, without saving anything: a new term, or "
+                             "classes for one already in Helium. Returns every problem to fix, or a summary of what "
+                             "import_term would create, with what the plan leaves unset.",
                  annotations=_reads("Preview a term import"),
                  meta=_requires("planner:import"))
     async def preview_import_term(plan: ImportPlan,
@@ -259,9 +265,10 @@ def create_server(settings: Settings, transport: httpx.AsyncBaseTransport | None
         return await import_plan(plan, dry_run=True, allow_duplicates=allow_duplicates)
 
     @server.tool(title="Import a term",
-                 description="Save a term's assignments, events, classes, meeting times, and grading categories to "
-                             "Helium, all at once: as a new term, or into one already in Helium. Adds to the account; "
-                             "changes nothing already there. preview_import_term shows what it would create.",
+                 description="Save a term's assignments, events, classes, meeting times, grading categories, and "
+                             "resources to Helium, all at once: as a new term, or into one already in Helium. Adds to "
+                             "the account; changes nothing already there. preview_import_term shows what it would "
+                             "create.",
                  annotations=ToolAnnotations(title="Import a term", read_only_hint=False, destructive_hint=False,
                                              idempotent_hint=False, open_world_hint=False),
                  meta=_requires("planner:import"))

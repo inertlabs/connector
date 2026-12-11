@@ -25,6 +25,16 @@ RESOURCE_CONDITIONS: Final = (
     "Broken",
     "Digital",
 )
+ResourceStatus = Literal[
+    "Owned",
+    "Rented",
+    "Ordered",
+    "Shipped",
+    "Needed",
+    "Received",
+    "To Sell",
+    "Digital",
+]
 UNGRADED: Final = "-1/100"
 NO_GRADE: Final = -1
 RECURRENCE_HORIZON_YEARS: Final = 5

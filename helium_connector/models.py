@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from helium_connector.platform_constants import MAX_CYCLE_LENGTH, MAX_GRADE_SCALE_BANDS, MIN_CYCLE_LENGTH, \
-    MIN_GRADE_SCALE_BANDS, GradeScalePreset
+    MIN_GRADE_SCALE_BANDS, GradeScalePreset, ResourceStatus
 from helium_connector.settings import MAX_ASSIGNMENTS, MAX_EVENTS
 
 Weekday = Literal["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
@@ -135,6 +135,24 @@ class Homework(_Input):
                     "`FREQ=WEEKLY;BYDAY=FR;UNTIL=20261211` (`UNTIL` is a local date). Occurrences on the term's or "
                     "the class's no-class dates are skipped. preview_import_term reports a rule Helium doesn't "
                     "accept.")
+    resources: list[str] = Field(default_factory=list, max_length=50,
+                                 description="The titles of this class's resources the assignment uses (a reading's "
+                                             "textbook, the site it's turned in on).")
+
+
+class Resource(_Input):
+    """
+    Something a class uses: a textbook, software, a supply, or a link (the school's learning platform, a publisher's
+    homework site). A resource several classes use is listed in each, the same way.
+    """
+
+    title: Title
+    group: Title = Field(description="The resource group it goes in, such as Textbooks, Supplies, or Links. A group "
+                                     "the student already has with this name is reused.")
+    website: str | None = Field(default=None, description="A full URL.")
+    status: ResourceStatus = Field(default="Needed",
+                                   description="Digital for a website or login, Owned for what the student already "
+                                               "has.")
 
 
 class Course(_Input):
@@ -169,6 +187,7 @@ class Course(_Input):
                                                   "lab).")
     categories: list[Category] = Field(default_factory=list, max_length=50)
     homework: list[Homework] = Field(default_factory=list, max_length=MAX_ASSIGNMENTS, alias="assignments")
+    resources: list[Resource] = Field(default_factory=list, max_length=50)
 
 
 class Event(_Input):
