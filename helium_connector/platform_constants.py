@@ -4,34 +4,30 @@
 
 from typing import Final, Literal
 
-RESOURCE_STATUSES: Final = (
-    "Owned",
-    "Rented",
-    "Ordered",
-    "Shipped",
-    "Needed",
-    "Received",
-    "To Sell",
-    "Digital",
-)
-RESOURCE_CONDITIONS: Final = (
-    "Brand New",
-    "Refurbished",
-    "Used - Like New",
-    "Used - Very Good",
-    "Used - Good",
-    "Used - Acceptable",
-    "Used - Poor",
-    "Broken",
-    "Digital",
-)
+RESOURCE_STATUSES: Final[dict[int, str]] = {
+    0: "Owned",
+    1: "Rented",
+    2: "Ordered",
+    4: "Needed",
+    6: "To Sell",
+    7: "Digital",
+}
+RESOURCE_CONDITIONS: Final[dict[int, str]] = {
+    0: "Brand New",
+    1: "Refurbished",
+    2: "Used - Like New",
+    3: "Used - Very Good",
+    4: "Used - Good",
+    5: "Used - Acceptable",
+    6: "Used - Poor",
+    7: "Broken",
+    8: "Digital",
+}
 ResourceStatus = Literal[
     "Owned",
     "Rented",
     "Ordered",
-    "Shipped",
     "Needed",
-    "Received",
     "To Sell",
     "Digital",
 ]

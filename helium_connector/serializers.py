@@ -453,8 +453,8 @@ def _occurrence_starts(item: dict[str, Any],
     return list(series.between(window_start - timedelta(days=1), min(window_end, horizon), inc=True))
 
 
-def _label(labels: tuple[str, ...], value: Any) -> str | None:
-    return labels[value] if isinstance(value, int) and 0 <= value < len(labels) else None
+def _label(labels: dict[int, str], value: Any) -> str | None:
+    return labels.get(value) if isinstance(value, int) else None
 
 
 def _as_shown(value: float, places: int = 1) -> float:
