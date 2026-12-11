@@ -648,9 +648,9 @@ def _add_resources(plan: TermPlan,
                 labels[("resource_groups", group_id)] = f"Resource group '{resource.group}'"
             resource_id = len(data["resources"]) + 1
             resource_ids[key] = resource_id
+            status = next(value for value, label in RESOURCE_STATUSES.items() if label == resource.status)
             row: dict[str, Any] = {"id": resource_id, "resource_group": group_ids[resource.group.casefold()],
-                                   "title": resource.title, "status": RESOURCE_STATUSES.index(resource.status),
-                                   "courses": [course_id]}
+                                   "title": resource.title, "status": status, "courses": [course_id]}
             if resource.website:
                 row["website"] = resource.website
             data["resources"].append(row)
