@@ -82,7 +82,8 @@ INSTRUCTIONS: Final = (
     "When the student asks what to work on or study, read before suggesting: overdue and incomplete assignments, "
     "what's due soon, today's meeting times and events (for the time they have free), and grades with their trends. "
     "Suggest a few things that fit their time: overdue work and what's due soonest first, then heavily weighted work "
-    "and classes whose grade is down, counting the priority they've set. Let them choose. For the score needed on "
+    "and classes whose grade is down. Also weigh the priority the student has set on each assignment: it's "
+    "their own sense of what matters. Say why each suggestion made the list. Let them choose. For the score needed on "
     "remaining work to reach a class grade or a term GPA, use get_grades with target_grade or target_gpa rather than "
     "calculating it. "
     "Help them plan and study, but don't do graded work for them.\n\n"
@@ -318,8 +319,9 @@ def create_server(settings: Settings, transport: httpx.AsyncBaseTransport | None
 
     @server.tool(title="List assignments",
                  description="List the student's assignments (homework, quizzes, exams, projects) due in a window, "
-                             "with class, term, category, completion, and grade. Defaults to the next "
-                             f"{DEFAULT_WINDOW_DAYS} days; for overdue, the past {MAX_WINDOW_DAYS} days; with a "
+                             "with class, term, category, completion, grade, and priority (the student's own, "
+                             "0-100 in steps of 10, shown in the app as 0-10; higher matters more). Defaults to the "
+                             f"next {DEFAULT_WINDOW_DAYS} days; for overdue, the past {MAX_WINDOW_DAYS} days; with a "
                              "query, the class's dates (with class_id) or the current terms. Returns limit at a "
                              "time, with total and has_more; pass page for the next.",
                  annotations=_reads("List assignments"),
@@ -371,7 +373,8 @@ def create_server(settings: Settings, transport: httpx.AsyncBaseTransport | None
 
     @server.tool(title="List events",
                  description="List the student's events (ungraded calendar items) in a window, with repeating events "
-                             f"listed per occurrence. Defaults to the next {DEFAULT_WINDOW_DAYS} days; with a query, "
+                             "listed per occurrence, and the priority the student set (as for assignments). "
+                             f"Defaults to the next {DEFAULT_WINDOW_DAYS} days; with a query, "
                              "the current terms. Returns limit at a time, with total and has_more; pass page "
                              "for the next.",
                  annotations=_reads("List events"),
