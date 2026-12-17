@@ -109,3 +109,64 @@ jobs:
         run: |
           pip install sentry-cli==3.6.2
           SENTRY_PROPERTIES=sentry.properties sentry-cli releases deploys "$RELEASE_VERSION" new --env prod
+
+  registry:
+    name: Publish to MCP Registry
+    needs: [determine-version, deploy]
+    runs-on: ubuntu-latest
+
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.9
+      VERSION: ${{ needs.determine-version.outputs.version }}
+
+    steps:
+      - name: Check the registry's latest version
+        id: latest
+        run: |
+          set -euo pipefail
+          url="https://registry.modelcontextprotocol.io/v0/servers/com.heliumedu%2Fconnector/versions/latest"
+          latest=$(curl --fail --location --silent --show-error "$url" | jq -r '.server.version')
+          if [ "$(printf '%s\n%s\n' "$latest" "$VERSION" | sort -V | tail -1)" = "$VERSION" ] && [ "$latest" != "$VERSION" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::The registry already lists ${latest}, so ${VERSION} isn't published"
+          fi
+
+      - uses: actions/checkout@v6
+        if: steps.latest.outputs.publish == 'true'
+        with:
+          ref: ${{ needs.determine-version.outputs.ref || needs.determine-version.outputs.version }}
+
+      - name: Set the release version in server.json
+        if: steps.latest.outputs.publish == 'true'
+        run: |
+          mkdir -p build
+          jq --arg version "$VERSION" '.version = $version' server.json > build/server.json
+
+      - name: Install cosign
+        if: steps.latest.outputs.publish == 'true'
+        uses: sigstore/cosign-installer@v4.1.3
+
+      - name: Download and verify mcp-publisher
+        if: steps.latest.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+
+      - name: Publish to MCP Registry
+        if: steps.latest.outputs.publish == 'true'
+        env:
+          MCP_PRIVATE_KEY: ${{ secrets.MCP_PRIVATE_KEY }}
+        run: |
+          ./mcp-publisher login dns --domain heliumedu.com --private-key "$MCP_PRIVATE_KEY"
+          ./mcp-publisher publish build/server.json
