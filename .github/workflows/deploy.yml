@@ -82,9 +82,7 @@ jobs:
       environment: prod
       version_variable: connector_version
       status_url: https://mcp.heliumedu.com/status
-      other_release_prefix: "[platform]"
     secrets:
-      terraform_api_token: ${{ secrets.TERRAFORM_API_TOKEN }}
       helium_bot_app_id: ${{ secrets.HELIUM_BOT_APP_ID }}
       helium_bot_private_key: ${{ secrets.HELIUM_BOT_PRIVATE_KEY }}
 
