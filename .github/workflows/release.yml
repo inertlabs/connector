@@ -39,6 +39,9 @@ jobs:
   publish:
     name: Publish Lambda Package
     needs: [prereq]
+    permissions:
+      actions: read
+      id-token: write
 
     env:
       VERSION: ${{ needs.prereq.outputs.version }}
@@ -56,8 +59,7 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v6
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/helium-github-connector
           aws-region: us-east-1
       - name: Upload to S3
         env:
