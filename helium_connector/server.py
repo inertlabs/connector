@@ -65,13 +65,13 @@ INSTRUCTIONS: Final = (
     "its class with import_ics.\n\n"
     "Syllabi often leave out what the student knows: the term's dates and days off, credits, the room or whether a "
     "class is online, meeting times that differ by day, whether a lecture and its lab are graded together, the "
-    "grading scheme, the school's grade scale for GPA, the days and last date of recurring work, and due times for "
-    "work due in class. Ask the student about anything the sources leave unclear rather than guessing, and leave a "
-    "value unset when it's still unknown. Ask, too, about the textbooks, software, supplies, and links (the "
-    "school's learning platform, a publisher's homework site) each class uses, including ones the syllabus doesn't "
-    "list, whether the student already has them, and which assignments use them. A term's grade scale comes from "
-    "the school; give a class its own only when its syllabus grades differently (whole letters in a term graded "
-    "with +/-, say).\n\n"
+    "grading scheme, what each assignment is worth in a class graded by points, the school's grade scale for GPA, the "
+    "days and last date of recurring work, and due times for work due in class. Ask the student about anything the "
+    "sources leave unclear rather than guessing, and leave a value unset when it's still unknown. Ask, too, about the "
+    "textbooks, software, supplies, and links (the school's learning platform, a publisher's homework site) each "
+    "class uses, including ones the syllabus doesn't list, whether the student already has them, and which "
+    "assignments use them. A term's grade scale comes from the school; give a class its own only when its syllabus "
+    "grades differently (whole letters in a term graded with +/-, say).\n\n"
     "preview_import_term and preview_import_ics check an import with Helium without saving anything. "
     "preview_import_term returns problems to fix, warnings, what the plan leaves unset (to_confirm), and a summary to "
     "confirm with the student before importing. Dates and times in a plan are local: Helium places them in "
@@ -82,11 +82,11 @@ INSTRUCTIONS: Final = (
     "When the student asks what to work on or study, read before suggesting: overdue and incomplete assignments, "
     "what's due soon, today's meeting times and events (for the time they have free), and grades with their trends. "
     "Suggest a few things that fit their time: overdue work and what's due soonest first, then heavily weighted work "
-    "and classes whose grade is down. Also weigh the priority the student has set on each assignment: it's "
-    "their own sense of what matters. Say why each suggestion made the list. Let them choose. For the score needed on "
-    "remaining work to reach a class grade or a term GPA, use get_grades with target_grade or target_gpa rather than "
-    "calculating it. "
-    "Help them plan and study, but don't do graded work for them.\n\n"
+    "(in a points-based class, what's worth the most points) and classes whose grade is down. Also weigh the priority "
+    "the student has set on each assignment: it's their own sense of what matters. Say why each suggestion made the "
+    "list. Let them choose. For the score needed on remaining work to reach a class grade or a term GPA, use "
+    "get_grades with target_grade or target_gpa rather than calculating it. Help them plan and study, but don't do "
+    "graded work for them.\n\n"
     "The student chooses whether to let these tools read their notes when they connect Helium. If list_notes says it "
     "wasn't given access, go on without notes, and tell the student they can reconnect Helium and allow notes."
 )
@@ -105,7 +105,7 @@ fill gaps from what's typical. Ask especially about:
    - meeting times that differ by day, or a rotating schedule (A/B weeks, A/B days)
    - the days and last date of recurring work, like weekly problem sets, when the syllabus doesn't list its dates
    - the time of day for work due in class or due "that week"
-   - how each class is graded: weighted categories and their weights, or points
+   - how each class is graded: weighted categories and their weights, or points and what each assignment is worth
    - my school's grade scale for GPA (like 4.0 with +/-), and any class whose syllabus grades differently
    - the textbooks, software, supplies, and links (like my school's learning platform) each class uses, including \
 ones the syllabus doesn't list, whether I already have them, and which assignments use them
@@ -124,7 +124,8 @@ STUDY_PROMPT: Final = """Help me decide what to work on with the time I have.
 2. Read my planner: overdue and incomplete assignments, what's due in the next few days, today's classes and events, \
 and my grades and their trends.
 3. Suggest up to three things that fit my time: overdue work and what's due soonest first, then heavily weighted work \
-and classes whose grade is down. Count the priority I've set on assignments, and say why each one made the list.
+(in a points-based class, what's worth the most points) and classes whose grade is down. Count the priority I've set \
+on assignments, and say why each one made the list.
 4. For an exam coming up, suggest spreading review over the days before it, and quizzing myself from that class's \
 notes (list_notes with its class_id), if Helium lets you read them.
 5. If I ask what I need on remaining work to reach a class grade or a term GPA, use get_grades with target_grade \
@@ -319,8 +320,9 @@ def create_server(settings: Settings, transport: httpx.AsyncBaseTransport | None
 
     @server.tool(title="List assignments",
                  description="List the student's assignments (homework, quizzes, exams, projects) due in a window, "
-                             "with class, term, category, completion, grade, and priority (the student's own, "
-                             "0-100 in steps of 10, shown in the app as 0-10; higher matters more). Defaults to the "
+                             "with class, term, category, completion, grade, points possible (100 on ungraded "
+                             "work unless it was set), and priority (the student's own, 0-100 in steps of 10, shown "
+                             "in the app as 0-10; higher matters more). Defaults to the "
                              f"next {DEFAULT_WINDOW_DAYS} days; for overdue, the past {MAX_WINDOW_DAYS} days; with a "
                              "query, the class's dates (with class_id) or the current terms. Returns limit at a "
                              "time, with total and has_more; pass page for the next.",

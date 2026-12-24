@@ -145,7 +145,7 @@ class TestSerializeAssignments(unittest.TestCase):
         homework = [{"id": 1, "title": "Problem Set 1", "course": 10, "category": 200, "all_day": False,
                      "start": "2026-09-15T04:59:00Z", "completed": True, "current_grade": "18/20", "priority": 50},
                     {"id": 2, "title": "Essay", "course": 10, "category": None, "all_day": True,
-                     "start": "2026-10-31T05:00:00Z", "completed": False, "current_grade": "-1/100",
+                     "start": "2026-10-31T05:00:00Z", "completed": False, "current_grade": "-1/7.5",
                      "priority": 70}]
 
         # WHEN
@@ -155,9 +155,10 @@ class TestSerializeAssignments(unittest.TestCase):
         self.assertEqual({"id": 1, "title": "Problem Set 1", "class": "BIO 151", "class_id": 10, "term": "Fall 2026",
                           "category": "Exams",
                           "due": "2026-09-14T23:59:00-05:00", "end": None, "all_day": False, "completed": True,
-                          "grade": "18/20", "priority": 50, "repeats": False}, serialized[0])
-        self.assertEqual(("2026-10-31", None, None),
-                         (serialized[1]["due"], serialized[1]["grade"], serialized[1]["category"]))
+                          "grade": "18/20", "points_possible": 20.0, "priority": 50, "repeats": False}, serialized[0])
+        self.assertEqual(("2026-10-31", None, 7.5, None),
+                         (serialized[1]["due"], serialized[1]["grade"], serialized[1]["points_possible"],
+                          serialized[1]["category"]))
 
     def test_exam_end_time(self) -> None:
         # GIVEN
@@ -192,7 +193,8 @@ class TestSerializeAssignments(unittest.TestCase):
         # GIVEN
         begins = datetime.now(timezone.utc) - timedelta(days=1)
         homework = [{"id": 4, "title": "Reflection", "course": 10, "all_day": False,
-                     "start": begins.isoformat(), "end": begins.isoformat(), "recurrence_rule": "FREQ=YEARLY"}]
+                     "start": begins.isoformat(), "end": begins.isoformat(), "recurrence_rule": "FREQ=YEARLY",
+                     "current_grade": "-1/100"}]
 
         # WHEN
         serialized = serialize_assignments(homework, COURSES, CATEGORIES, COURSE_GROUPS, CHICAGO)
@@ -205,7 +207,7 @@ class TestDueBetween(unittest.TestCase):
     def test_all_day_items_stay_on_their_local_day(self) -> None:
         # GIVEN
         homework = [{"id": day, "title": f"Quiz {day}", "course": 10, "all_day": True,
-                     "start": f"2026-09-{day:02d}T05:00:00Z"} for day in (17, 18, 19)]
+                     "start": f"2026-09-{day:02d}T05:00:00Z", "current_grade": "-1/100"} for day in (17, 18, 19)]
         serialized = serialize_assignments(homework, COURSES, CATEGORIES, COURSE_GROUPS, CHICAGO)
 
         # WHEN
@@ -216,8 +218,10 @@ class TestDueBetween(unittest.TestCase):
 
     def test_positive_offset_zone(self) -> None:
         # GIVEN
-        homework = [{"id": 1, "title": "Essay", "course": 10, "all_day": True, "start": "2026-09-16T22:00:00Z"},
-                    {"id": 2, "title": "Lab", "course": 10, "all_day": False, "start": "2026-09-17T21:59:00Z"}]
+        homework = [{"id": 1, "title": "Essay", "course": 10, "all_day": True, "start": "2026-09-16T22:00:00Z",
+                     "current_grade": "-1/100"},
+                    {"id": 2, "title": "Lab", "course": 10, "all_day": False, "start": "2026-09-17T21:59:00Z",
+                     "current_grade": "-1/100"}]
         serialized = serialize_assignments(homework, COURSES, CATEGORIES, COURSE_GROUPS, AMSTERDAM)
 
         # WHEN
@@ -228,9 +232,12 @@ class TestDueBetween(unittest.TestCase):
 
     def test_across_the_end_of_daylight_saving(self) -> None:
         # GIVEN
-        homework = [{"id": 1, "title": "Before", "course": 10, "all_day": True, "start": "2026-10-31T05:00:00Z"},
-                    {"id": 2, "title": "On", "course": 10, "all_day": True, "start": "2026-11-01T05:00:00Z"},
-                    {"id": 3, "title": "After", "course": 10, "all_day": True, "start": "2026-11-02T06:00:00Z"}]
+        homework = [{"id": 1, "title": "Before", "course": 10, "all_day": True, "start": "2026-10-31T05:00:00Z",
+                     "current_grade": "-1/100"},
+                    {"id": 2, "title": "On", "course": 10, "all_day": True, "start": "2026-11-01T05:00:00Z",
+                     "current_grade": "-1/100"},
+                    {"id": 3, "title": "After", "course": 10, "all_day": True, "start": "2026-11-02T06:00:00Z",
+                     "current_grade": "-1/100"}]
         serialized = serialize_assignments(homework, COURSES, CATEGORIES, COURSE_GROUPS, CHICAGO)
 
         # WHEN

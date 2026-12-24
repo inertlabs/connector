@@ -139,6 +139,21 @@ class TestBuildImport(unittest.TestCase):
         self.assertNotIn("priority", final, "Helium's default applies")
         self.assertNotIn("completed", final, "Helium's default applies")
 
+    def test_points_become_the_points_possible_of_an_ungraded_grade(self) -> None:
+        # GIVEN
+        plan = given_a_plan(courses=[Course(title="MAT 25", assignments=[
+            Homework(title="Project", due_date=date(2026, 10, 2), points=Decimal(150)),
+            Homework(title="Quiz", due_date=date(2026, 9, 4), points=Decimal("7.5"),
+                     recurrence_rule="FREQ=WEEKLY;BYDAY=FR"),
+            Homework(title="Final", due_date=date(2026, 12, 14), points=Decimal("1E+2")),
+            Homework(title="Essay", due_date=date(2026, 12, 15))])])
+
+        # WHEN
+        homework = build_import(plan, ZoneInfo("America/Chicago")).data["homework"]
+
+        # THEN
+        self.assertEqual(["-1/150", "-1/7.5", "-1/100", "-1/100"], [row["current_grade"] for row in homework])
+
     def test_due_times_in_a_positive_offset_zone(self) -> None:
         # GIVEN
         plan = given_a_plan()
@@ -698,7 +713,41 @@ class TestWarningsAndSummary(unittest.TestCase):
         self.assertEqual(["Class 'ENG 101': credits aren't set, so it imports with 0 credits and isn't counted in "
                           "GPA.",
                           "Class 'ENG 101': no grading categories, so its assignments go in Uncategorized.",
-                          "Class 'ENG 101': 1 assignment(s) have no due time, so they're all-day."], gaps)
+                          "Class 'ENG 101': 1 assignment(s) have no due time, so they're all-day.",
+                          "Class 'ENG 101': 1 assignment(s) have no points, so each counts as 100 until it's graded."],
+                         gaps)
+
+    def test_to_confirm_assignments_without_points_only_when_no_category_has_a_weight(self) -> None:
+        for weight, gaps in ((0, 1), (100, 0)):
+            with self.subTest(weight=weight):
+                # GIVEN
+                plan = given_a_plan(courses=[
+                    Course(title="MAT 25", credits=Decimal(5), is_online=True,
+                           schedules=[WeeklySchedule(pattern="weekly", meetings=[
+                               Meeting(days=["tuesday"], start_time=time(9), end_time=time(10))])],
+                           categories=[Category(title="Work", weight=Decimal(weight))],
+                           assignments=[Homework(title="Quiz", category="Work", due_date=date(2026, 9, 4),
+                                                 due_time=time(9), points=Decimal(20)),
+                                        Homework(title="Final", category="Work", due_date=date(2026, 12, 14),
+                                                 due_time=time(9))])])
+
+                # THEN
+                self.assertEqual(gaps, len(to_confirm(plan)))
+
+    def test_to_confirm_counts_every_occurrence(self) -> None:
+        # GIVEN
+        plan = given_a_plan(courses=[Course(title="ENG 101", assignments=[
+            Homework(title="Quiz", due_date=date(2026, 8, 31),
+                     recurrence_rule="FREQ=WEEKLY;BYDAY=MO,FR;UNTIL=20260918"),
+            Homework(title="Essay", due_date=date(2026, 10, 2))])])
+
+        # WHEN
+        gaps = to_confirm(plan)
+
+        # THEN
+        self.assertEqual(["Class 'ENG 101': 6 assignment(s) have no due time, so they're all-day.",
+                          "Class 'ENG 101': 6 assignment(s) have no points, so each counts as 100 until it's graded."],
+                         gaps[-2:], "five quizzes (Sep 7 skipped) and the essay")
 
     def test_to_confirm_term_without_a_grade_scale(self) -> None:
         # GIVEN
@@ -853,6 +902,24 @@ class TestWarningsAndSummary(unittest.TestCase):
         self.assertEqual(("2026-08-31", "2026-12-14"), (mat["first_due"], mat["last_due"]))
         self.assertEqual(6, summary["totals"]["assignments"])
 
+    def test_summary_totals_the_points_of_every_occurrence(self) -> None:
+        # GIVEN
+        plan = given_a_plan(courses=[
+            Course(title="MAT 25", assignments=[
+                Homework(title="Problem Set", due_date=date(2026, 8, 31), points=Decimal("7.5"),
+                         recurrence_rule="FREQ=WEEKLY;BYDAY=MO,FR;UNTIL=20260918"),
+                Homework(title="Final", due_date=date(2026, 12, 14), points=Decimal(150))]),
+            Course(title="ENG 101", assignments=[
+                Homework(title="Essay", due_date=date(2026, 10, 2), points=Decimal(50)),
+                Homework(title="Survey", due_date=date(2026, 12, 15))])])
+
+        # WHEN
+        mat, eng = summarize(plan, None, [])["classes"]
+
+        # THEN
+        self.assertEqual(187.5, mat["points"], "five problem sets (Sep 7 skipped) and the final")
+        self.assertIsNone(eng["points"], "the survey's points aren't set")
+
     def test_open_ended_event_is_counted_through_the_term(self) -> None:
         # GIVEN
         plan = given_a_plan(events=[Event(title="Club", start_date=date(2026, 12, 4), start_time=time(18),
@@ -904,7 +971,7 @@ class TestExplainPlatformErrors(unittest.TestCase):
         messages = explain_platform_errors(errors, payload.labels)
 
         # THEN
-        self.assertEqual(["Assignment 'Final Exam' (BIO 151): current grade: Ensure this value is valid."], messages)
+        self.assertEqual(["Assignment 'Final Exam' (BIO 151): points: Ensure this value is valid."], messages)
 
     def test_names_plan_fields_in_helium_errors(self) -> None:
         # GIVEN
