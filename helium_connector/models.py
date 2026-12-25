@@ -124,6 +124,9 @@ class Homework(_Input):
     category: str | None = Field(default=None,
                                  description="The title of one of this class's categories. Unset puts it in "
                                              "Uncategorized.")
+    points: Decimal | None = Field(default=None,
+                                   description="What it's worth in a points-based class, such as 150; each "
+                                               "occurrence, if it repeats. Unset counts as 100 until it's graded.")
     due_date: date = Field(description="Local due date (an exam's date); the first occurrence, if it repeats.")
     due_time: time | None = Field(default=None,
                                   description="Local due time (an exam's start). Work due in class is due when the "

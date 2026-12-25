@@ -13,14 +13,14 @@ from dateutil.rrule import rrulestr
 
 from helium_connector.models import WEEKDAYS, Course, CourseGroup, CycleSlot, DayCycleSchedule, Event, GradeScale, \
     Homework, Meeting, Resource, Schedule, TermPlan, Weekday, WeekRotationSchedule
-from helium_connector.platform_constants import GRADE_SCALE_PRESETS, RECURRENCE_HORIZON_YEARS, RESOURCE_STATUSES, \
-    UNGRADED
+from helium_connector.platform_constants import GRADE_SCALE_PRESETS, NO_GRADE, RECURRENCE_HORIZON_YEARS, \
+    RESOURCE_STATUSES, UNGRADED
 from helium_connector.serializers import describe_cycle, describe_cycle_days, describe_week_rotation, \
     grade_scale_name, occurs_within_horizon, parse_no_class_dates
 from helium_connector.settings import MAX_ASSIGNMENTS, MAX_EVENTS
 
 _MAX_EXPANDED_OCCURRENCES: Final = max(MAX_ASSIGNMENTS, MAX_EVENTS) + 1
-_PLAN_FIELD_NAMES = {"grade_scale_template": "grade_scale", "exceptions": "no_class_dates"}
+_PLAN_FIELD_NAMES = {"grade_scale_template": "grade_scale", "exceptions": "no_class_dates", "current_grade": "points"}
 _SECTION_NAMES = {"course_groups": "terms", "courses": "classes", "course_schedules": "schedules",
                   "categories": "categories", "resource_groups": "resource_groups", "resources": "resources",
                   "homework": "assignments", "events": "events"}
@@ -125,9 +125,16 @@ def to_confirm(plan: TermPlan) -> list[str]:
             gaps.append(f"{name}: no grading categories, so its assignments go in Uncategorized.")
         if not course.homework:
             gaps.append(f"{name}: no assignments.")
-        untimed = [homework for homework in course.homework if homework.due_time is None]
+        skip, last_day = _no_class_dates(course, plan), _course_dates(course, plan)[1]
+        untimed = sum(len(occurrences(homework, skip, last_day)) for homework in course.homework
+                      if homework.due_time is None)
         if untimed:
-            gaps.append(f"{name}: {len(untimed)} assignment(s) have no due time, so they're all-day.")
+            gaps.append(f"{name}: {untimed} assignment(s) have no due time, so they're all-day.")
+        unvalued = sum(len(occurrences(homework, skip, last_day)) for homework in course.homework
+                       if homework.points is None)
+        if unvalued and all(category.weight == 0 for category in course.categories):
+            gaps.append(f"{name}: {unvalued} assignment(s) have no points, so each counts as 100 until it's "
+                        f"graded.")
     return gaps
 
 
@@ -163,6 +170,7 @@ def summarize(plan: TermPlan,
         skip, last_day = _no_class_dates(course, plan), _course_dates(course, plan)[1]
         due_days = [(homework, occurrences(homework, skip, last_day)) for homework in course.homework]
         dues = sorted(day for _, days in due_days for day in days)
+        points = [homework.points * len(days) for homework, days in due_days if homework.points is not None]
         points_based = bool(course.categories) and all(category.weight == 0 for category in course.categories)
         courses.append({
             "title": course.title,
@@ -172,6 +180,7 @@ def summarize(plan: TermPlan,
             "categories": [category.title if points_based else f"{category.title} ({category.weight}%)"
                            for category in course.categories],
             "assignments": len(dues),
+            "points": float(sum(points)) if points and len(points) == len(due_days) else None,
             "repeating": [{"title": homework.title, "repeats": describe_rule(homework.recurrence_rule),
                            "assignments": len(days)}
                           for homework, days in due_days if homework.recurrence_rule],
@@ -277,7 +286,9 @@ def build_import(plan: TermPlan, time_zone: ZoneInfo) -> ImportPayload:
             homework_id = len(data["homework"]) + 1
             homework_category = category_ids.get(homework.category.casefold()) if homework.category else None
             data["homework"].append({"id": homework_id, "course": course_id, "category": homework_category,
-                                     "title": homework.title, "current_grade": UNGRADED,
+                                     "title": homework.title,
+                                     "current_grade": UNGRADED if homework.points is None
+                                     else f"{NO_GRADE}/{homework.points:f}",
                                      "resources": [class_resources[title.casefold()] for title in homework.resources],
                                      **_item_timing(homework, skip, end_date, time_zone)})
             repeats = f" repeating from {homework.due_date.isoformat()}" if homework.recurrence_rule else ""

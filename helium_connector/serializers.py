@@ -92,6 +92,7 @@ def serialize_assignments(homework: list[dict[str, Any]],
                 "completed": bool(item.get("completed")),
                 "grade": (None if not item.get("current_grade")
                           or str(item["current_grade"]).startswith(f"{NO_GRADE}/") else str(item["current_grade"])),
+                "points_possible": float(item["current_grade"].split("/")[1]),
                 "priority": item.get("priority"),
                 "repeats": bool(item.get("recurrence_rule")),
             })

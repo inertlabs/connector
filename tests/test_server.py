@@ -687,7 +687,8 @@ class TestReads(McpTestCase):
             {"id": 1, "title": "Reading", "course": 10, "all_day": False, "completed": False,
              "start": first.isoformat(), "end": (first + timedelta(hours=1)).isoformat(),
              "recurrence_rule": "FREQ=DAILY",
-             "overdue_occurrences": [start.astimezone(timezone.utc).isoformat() for start in named]}])
+             "overdue_occurrences": [start.astimezone(timezone.utc).isoformat() for start in named],
+             "current_grade": "-1/100"}])
         self.helium.answer("GET", "/planner/courses/", 200, [])
         self.helium.answer("GET", "/planner/categories/", 200, [])
 
@@ -709,7 +710,7 @@ class TestReads(McpTestCase):
              "end": datetime.combine(day + timedelta(days=1), time(), ZoneInfo(time_zone)).astimezone(
                  timezone.utc).isoformat(),
              "recurrence_rule": "FREQ=DAILY",
-             "overdue_occurrences": [first.astimezone(timezone.utc).isoformat()]}])
+             "overdue_occurrences": [first.astimezone(timezone.utc).isoformat()], "current_grade": "-1/100"}])
         self.helium.answer("GET", "/planner/courses/", 200, [])
         self.helium.answer("GET", "/planner/categories/", 200, [])
 
@@ -817,7 +818,7 @@ class TestReads(McpTestCase):
              "start": first.isoformat(), "end": (first + timedelta(hours=1)).isoformat(),
              "recurrence_rule": "FREQ=DAILY",
              "overdue_occurrences": [(first + timedelta(days=days)).astimezone(timezone.utc).isoformat()
-                                     for days in range(3)]}])
+                                     for days in range(3)], "current_grade": "-1/100"}])
         self.helium.answer("GET", "/planner/courses/", 200, [])
         self.helium.answer("GET", "/planner/categories/", 200, [])
 
@@ -833,9 +834,9 @@ class TestReads(McpTestCase):
         today = datetime.now(ZoneInfo("America/Chicago")).date()
         self.helium.answer("GET", "/planner/homework/", 200, [
             {"id": 1, "title": "Late lab", "course": 10, "all_day": False,
-             "start": f"{today - timedelta(days=2)}T18:00:00Z"},
+             "start": f"{today - timedelta(days=2)}T18:00:00Z", "current_grade": "-1/100"},
             {"id": 2, "title": "Quiz", "course": 10, "all_day": False,
-             "start": f"{today + timedelta(days=1)}T18:00:00Z"}])
+             "start": f"{today + timedelta(days=1)}T18:00:00Z", "current_grade": "-1/100"}])
         self.helium.answer("GET", "/planner/courses/", 200, [])
         self.helium.answer("GET", "/planner/categories/", 200, [])
 
@@ -855,7 +856,7 @@ class TestReads(McpTestCase):
         today = datetime.now(ZoneInfo("America/Chicago")).date()
         self.helium.answer("GET", "/planner/homework/", 200, [
             {"id": 2, "title": "Quiz", "course": 10, "all_day": False,
-             "start": f"{today + timedelta(days=1)}T18:00:00Z"}])
+             "start": f"{today + timedelta(days=1)}T18:00:00Z", "current_grade": "-1/100"}])
         self.helium.answer("GET", "/planner/courses/", 200, [])
         self.helium.answer("GET", "/planner/categories/", 200, [])
 
@@ -882,7 +883,7 @@ class TestReads(McpTestCase):
         # GIVEN
         self.helium.answer("GET", "/planner/homework/", 200, [
             {"id": day, "title": f"Quiz {day}", "course": 10, "all_day": True,
-             "start": f"2026-09-{day:02d}T05:00:00Z"} for day in (17, 18, 19)])
+             "start": f"2026-09-{day:02d}T05:00:00Z", "current_grade": "-1/100"} for day in (17, 18, 19)])
         self.helium.answer("GET", "/planner/courses/", 200, [])
         self.helium.answer("GET", "/planner/categories/", 200, [])
 
@@ -1127,8 +1128,10 @@ class TestReads(McpTestCase):
         self.helium.answer("GET", "/planner/courses/", 200, [
             {"id": 7, "title": "CHEM 1770", "course_group": 1, "start_date": "2026-01-12", "end_date": "2026-05-15"}])
         self.helium.answer("GET", "/planner/homework/", 200, [
-            {"id": 3, "title": "Final Exam", "course": 7, "all_day": False, "start": "2026-05-11T17:00:00Z"},
-            {"id": 4, "title": "Test 1", "course": 7, "all_day": False, "start": "2026-02-18T18:05:00Z"}])
+            {"id": 3, "title": "Final Exam", "course": 7, "all_day": False, "start": "2026-05-11T17:00:00Z",
+             "current_grade": "-1/100"},
+            {"id": 4, "title": "Test 1", "course": 7, "all_day": False, "start": "2026-02-18T18:05:00Z",
+             "current_grade": "-1/100"}])
         self.helium.answer("GET", "/planner/categories/", 200, [])
 
         # WHEN
@@ -1144,7 +1147,7 @@ class TestReads(McpTestCase):
         # GIVEN
         self.helium.answer("GET", "/planner/homework/", 200, [
             {"id": day, "title": f"Quiz {day}", "course": 10, "all_day": True,
-             "start": f"2026-09-{day:02d}T05:00:00Z"} for day in range(14, 19)])
+             "start": f"2026-09-{day:02d}T05:00:00Z", "current_grade": "-1/100"} for day in range(14, 19)])
         self.helium.answer("GET", "/planner/courses/", 200, [])
         self.helium.answer("GET", "/planner/coursegroups/", 200, [])
         self.helium.answer("GET", "/planner/categories/", 200, [])
